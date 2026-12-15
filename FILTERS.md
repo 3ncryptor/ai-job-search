@@ -3,7 +3,7 @@
 `/scrape` and `/rank` read your own filters from `job_filters.json`, so each user sets their own pay floor, countries and role types instead of hard-coded values. Every new posting gets two labels:
 
 - **A verdict:** `pass` (every active filter is met), `review` (nothing failed, but a filter you asked to hold on could not be checked from the posting), or `fail` (at least one filter is definitely not met).
-- **A remote label:** `remote_open` (remote, open worldwide or to one of your countries), `remote_region_locked` (remote, but only for other countries, such as "Remote (US only)"), `hybrid_onsite`, or `unknown` (the posting doesn't say). An unknown is held for you to check, never guessed.
+- **A remote label:** `remote_open` (remote, open worldwide or to one of your countries), `remote_region_locked` (remote, but only for other countries, such as "Remote (US only)"), `hybrid_onsite`, or `unknown` (the posting doesn't say, including a bare "Remote" with no region, which often means remote within the employer's own country). An unknown is held for you to check, never guessed.
 
 Filters never stop a job being stored: a job that fails is still remembered, so it is never fetched again. `/rank` skips `fail` jobs unless you pass `--include-filtered`.
 
