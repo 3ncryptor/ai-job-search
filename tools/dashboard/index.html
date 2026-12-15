@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="dashboard-token" content="__TOKEN__">
+<meta name="referrer" content="no-referrer">
+<title>Job search</title>
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<div class="page" id="page">
+  <header class="top">
+    <div>
+      <h1>Job search</h1>
+      <p class="muted">On this computer only. Nothing here sends email or submits an application.</p>
+    </div>
+    <nav id="nav" aria-label="Sections">
+      <a href="#leads" data-view="leads">Leads <span class="count" id="n-leads"></span></a>
+      <a href="#applications" data-view="applications">Applications <span class="count" id="n-applications"></span></a>
+      <a href="#drafts" data-view="drafts">Drafts <span class="count" id="n-drafts"></span></a>
+      <a href="#filters" data-view="filters">Filters</a>
+    </nav>
+  </header>
+  <main id="main" aria-live="polite"><p class="muted">Loading…</p></main>
+</div>
+<script src="/app.js"></script>
+</body>
+</html>
