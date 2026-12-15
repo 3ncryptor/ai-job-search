@@ -600,8 +600,12 @@ def remote_label(facts: dict, config: dict) -> str:
     if kind != "remote":
         return "unknown"
     scope = facts.get("remote_scope") or []
-    if config["region"]["mode"] == "anywhere" or not scope or "worldwide" in scope:
+    if config["region"]["mode"] == "anywhere" or "worldwide" in scope:
         return "remote_open"
+    if not scope:
+        # "Remote" alone often means remote within the employer's own
+        # country, so where it hires is unknown, not assumed worldwide.
+        return "unknown"
     mine = {canonical_country(c) for c in config["region"]["countries"]}
     if mine & set(scope):
         return "remote_open"
@@ -652,9 +656,11 @@ def evaluate(facts: dict, config: dict, today: date | None = None) -> dict:
         checks.append(("workplace", "fail", f"{kind}, and your filters allow {', '.join(sorted(allow)) or 'nothing'}"))
 
     if kind == "remote" and config["region"]["mode"] != "anywhere":
-        if label == "remote_open":
+        if label == "unknown":
+            checks.append(("region", "unknown", "remote, but the posting doesn't say where it hires"))
+        elif label == "remote_open":
             scope = facts.get("remote_scope") or []
-            where = "open worldwide" if not scope or "worldwide" in scope else "open to your countries"
+            where = "open worldwide" if "worldwide" in scope else "open to your countries"
             checks.append(("region", "pass", where))
         elif config["region"]["allow_region_locked"]:
             checks.append(("region", "pass", "remote but limited to " + ", ".join(facts.get("remote_scope")[:4]) + " (you allow region-locked roles)"))
