@@ -676,10 +676,21 @@ def evaluate(facts: dict, config: dict, today: date | None = None) -> dict:
     pay_cfg = config["pay"]
     if pay_cfg["min_amount"]:
         pay = facts.get("pay")
-        if not pay:
-            checks.append(("pay", "pass" if pay_cfg["keep_unlisted"] else "unknown", "no pay listed"))
+        amount = None
+        if isinstance(pay, dict):
+            amount = pay.get("max") if isinstance(pay.get("max"), (int, float)) else pay.get("min")
+        if not isinstance(amount, (int, float)) or isinstance(amount, bool):
+            # keep_unlisted false: no listed pay fails, or is held for review
+            # when "pay" is in review_when_unknown.
+            if pay_cfg["keep_unlisted"]:
+                result = "pass"
+            else:
+                result = "unknown" if "pay" in config["review_when_unknown"] else "fail"
+            checks.append(("pay", result, "no pay listed"))
+        elif pay.get("period") not in PERIODS:
+            checks.append(("pay", "unknown", "pay listed without a period"))
         else:
-            top = _convert(pay["max"], pay["currency"], pay_cfg["currency"], pay_cfg["rates_to_usd"])
+            top = _convert(amount, pay.get("currency") or "", pay_cfg["currency"], pay_cfg["rates_to_usd"])
             if top is None:
                 checks.append(("pay", "unknown", f"pay in {pay['currency']}, which has no rate in your filters"))
             else:

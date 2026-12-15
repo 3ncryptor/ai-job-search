@@ -49,7 +49,7 @@ python3 tools/job_filters.py rescreen --write
 | `pay.min_amount` | Your pay floor, in `pay.currency` per `pay.period`. The top of a posting's range is compared | `null` (off) |
 | `pay.currency` | Your home currency; posted pay in any listed currency is converted to it | `USD` |
 | `pay.period` | `hour`, `day`, `week`, `month` or `year` | `month` |
-| `pay.keep_unlisted` | Let postings that list no pay pass | `true` |
+| `pay.keep_unlisted` | Let postings that list no pay pass. `false` filters them out, or holds them for review if `"pay"` is in `review_when_unknown` | `true` |
 | `pay.rates_to_usd` | Value of one unit of each currency in US dollars. Approximate; edit them to today's rates | a short table |
 | `role.types` | Any of `internship`, `freelance`, `contract`, `part_time`, `full_time` | `[]` (any) |
 | `role.min_duration_months`, `role.max_duration_months` | Internship or contract length | `null` (off) |
