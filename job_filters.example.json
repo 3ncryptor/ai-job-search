@@ -1,0 +1,64 @@
+{
+  "_comment": "Your own job filters. Run `python3 tools/job_filters.py init` to copy this to job_filters.json (gitignored, so your numbers stay out of the repo), then edit that copy. Every setting is explained in FILTERS.md.",
+  "region": {
+    "mode": "open_to_me",
+    "countries": [],
+    "allow_region_locked": false
+  },
+  "workplace": {
+    "allow": [
+      "remote"
+    ],
+    "onsite_cities": []
+  },
+  "timezone": {
+    "home_utc_offset": null,
+    "work_hours": [
+      9,
+      17
+    ],
+    "min_overlap_hours": 0
+  },
+  "pay": {
+    "min_amount": null,
+    "currency": "USD",
+    "period": "month",
+    "keep_unlisted": true,
+    "rates_to_usd": {
+      "USD": 1.0,
+      "EUR": 1.08,
+      "GBP": 1.27,
+      "INR": 0.012,
+      "CAD": 0.73,
+      "AUD": 0.66,
+      "SGD": 0.74,
+      "CHF": 1.12,
+      "JPY": 0.0067,
+      "AED": 0.27,
+      "NZD": 0.6,
+      "SEK": 0.095
+    }
+  },
+  "role": {
+    "types": [],
+    "min_duration_months": null,
+    "max_duration_months": null
+  },
+  "company": {
+    "yc_only": false,
+    "stages": []
+  },
+  "skills": {
+    "keywords": [],
+    "min_matches": 0
+  },
+  "posting": {
+    "max_age_days": null
+  },
+  "apply": {
+    "methods": []
+  },
+  "review_when_unknown": [
+    "region"
+  ]
+}
