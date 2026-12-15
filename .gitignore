@@ -28,6 +28,8 @@ salary_data.json
 # Backups written by `tools/job_key.py --audit --migrate` hold the same history.
 **/job_scraper/seen_jobs.json.bak-*
 **/job_scraper/notion_sync.json
+# Approve/reject marks from the dashboard (tools/dashboard.py).
+**/job_scraper/review_marks.json
 **/job_scraper/*.md
 *_BehavioralReport.pdf
 linkedin_Profile.pdf
@@ -70,6 +72,8 @@ cv/main_*.*
 cv/*.txt
 cover_letters/cover_*.*
 cover_letters/Cover_*.*
+# Email drafts shown in the dashboard's Drafts view.
+drafts/
 !cover_letters/cover_example.tex
 
 # documents/ subfolder contents are personal — only README and folder structure are tracked
