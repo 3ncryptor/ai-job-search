@@ -90,7 +90,11 @@ class ScrapeStateTests(unittest.TestCase):
         self.assertEqual(out["added"], ["fresh_builder"])
         stored = json.loads(self.state.read_text(encoding="utf-8"))["seen"]
         self.assertEqual(stored["legacy_key"], old["legacy_key"])
-        self.assertEqual(stored["fresh_builder"], fresh)
+        # Every field the caller passed is stored as given; the user's filters
+        # only add their labels (job_filters.py) beside them.
+        self.assertEqual({k: stored["fresh_builder"][k] for k in fresh}, fresh)
+        self.assertEqual(set(stored["fresh_builder"]) - set(fresh),
+                         {"filter_facts", "filter_verdict", "remote_label", "filter_reasons"})
 
     def test_candidates_and_store_fold_hits_that_share_a_canonical_key(self):
         # The pair identity keeps accents (NFC + casefold) while make_key folds
