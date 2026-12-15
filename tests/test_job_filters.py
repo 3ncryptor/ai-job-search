@@ -129,6 +129,19 @@ class PayTests(unittest.TestCase):
         self.assertEqual(verdict(job, "pay.min_amount=1000")["filter_verdict"], "pass")
         held = verdict(job, "pay.min_amount=1000", "pay.keep_unlisted=false", 'review_when_unknown=["region","pay"]')
         self.assertEqual(held["filter_verdict"], "review")
+        dropped = verdict(job, "pay.min_amount=1000", "pay.keep_unlisted=false")
+        self.assertEqual(dropped["filter_verdict"], "fail")
+
+    def test_partial_stored_pay_never_crashes(self):
+        # Facts edited by hand or written by an older version may lack a max or a period.
+        cfg = config("pay.min_amount=1000")
+        remote = {"workplace": "remote", "remote_scope": "worldwide"}
+        only_min = {**remote, "pay": {"min": 2000, "max": None, "currency": "USD", "period": "month"}}
+        self.assertEqual(jf.evaluate(only_min, cfg, TODAY)["filter_verdict"], "pass")
+        no_period = {**remote, "pay": {"min": 2000, "max": 2000, "currency": "USD", "period": None}}
+        held = jf.evaluate(no_period, config("pay.min_amount=1000", 'review_when_unknown=["pay"]'), TODAY)
+        self.assertEqual(held["filter_verdict"], "review")
+        self.assertIn("pay: pay listed without a period", held["filter_reasons"])
 
 
 class OtherFilterTests(unittest.TestCase):
