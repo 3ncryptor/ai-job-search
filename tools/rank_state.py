@@ -303,7 +303,7 @@ def cmd_candidates(args) -> int:
     excluded = pairs_from_rows(rows)
     prior_by_company = latest_by_company(rows)
 
-    selected, skipped_tracker, skipped_filters = [], 0, 0
+    selected, skipped_tracker, skipped_filters, skipped_user = [], 0, 0, 0
     for key, entry in seen.items():
         status = entry.get("status")
         if args.all:
@@ -316,7 +316,14 @@ def cmd_candidates(args) -> int:
             continue
         # A job the user's own filters (job_filters.json) failed is not worth a
         # fetch; --include-filtered brings them back after a filter change.
-        if entry.get("filter_verdict") == "fail" and not getattr(args, "include_filtered", False):
+        # The user's own call in the dashboard wins over everything else:
+        # a skip is never ranked, a shortlist is ranked even if a filter failed it.
+        decision = entry.get("user_decision")
+        if decision == "skip":
+            skipped_user += 1
+            continue
+        if (entry.get("filter_verdict") == "fail" and decision != "shortlist"
+                and not getattr(args, "include_filtered", False)):
             skipped_filters += 1
             continue
         if args.focus:
@@ -337,7 +344,7 @@ def cmd_candidates(args) -> int:
             "posted_date": entry.get("posted_date"),
             "employment_type": entry.get("employment_type"),
         }
-        for field in ("filter_verdict", "remote_label"):
+        for field in ("filter_verdict", "remote_label", "user_decision"):
             if entry.get(field):
                 row[field] = entry[field]
         # Only on a match, so the projection stays compact for everyone else.
@@ -346,9 +353,11 @@ def cmd_candidates(args) -> int:
             row["prior_outcome"] = prior
         selected.append(row)
 
-    # Python's stable sort preserves saved order within each fit level.
+    # Shortlisted jobs first, then by fit; Python's stable sort preserves saved
+    # order within each level.
     fit_order = {"high": 0, "medium": 1, "low": 2}
-    selected.sort(key=lambda row: fit_order.get(str(seen[row["key"]].get("fit")), len(fit_order)))
+    selected.sort(key=lambda row: (row.get("user_decision") != "shortlist",
+                                   fit_order.get(str(seen[row["key"]].get("fit")), len(fit_order))))
     eligible = len(selected)
     if args.limit > 0:
         selected = selected[: args.limit]
@@ -360,6 +369,7 @@ def cmd_candidates(args) -> int:
                 "deferred": max(0, eligible - len(selected)),
                 "excluded_by_tracker": skipped_tracker,
                 "excluded_by_filters": skipped_filters,
+                "excluded_by_user": skipped_user,
                 "total_entries": len(seen),
             },
             indent=2,
