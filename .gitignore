@@ -92,6 +92,10 @@ documents/interview/**
 # Personal job search tracking
 job_search_tracker.csv
 
+# Your own job filters (pay floor, countries, time zone): copied from the
+# tracked job_filters.example.json by `python3 tools/job_filters.py init`.
+job_filters.json
+
 # Gmail sync state (message IDs, subjects - personal data)
 gmail_sync/
 

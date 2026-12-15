@@ -303,7 +303,7 @@ def cmd_candidates(args) -> int:
     excluded = pairs_from_rows(rows)
     prior_by_company = latest_by_company(rows)
 
-    selected, skipped_tracker = [], 0
+    selected, skipped_tracker, skipped_filters = [], 0, 0
     for key, entry in seen.items():
         status = entry.get("status")
         if args.all:
@@ -313,6 +313,11 @@ def cmd_candidates(args) -> int:
             continue
         if (norm(entry.get("company")), norm(entry.get("title"))) in excluded:
             skipped_tracker += 1
+            continue
+        # A job the user's own filters (job_filters.json) failed is not worth a
+        # fetch; --include-filtered brings them back after a filter change.
+        if entry.get("filter_verdict") == "fail" and not getattr(args, "include_filtered", False):
+            skipped_filters += 1
             continue
         if args.focus:
             haystack = " ".join(
@@ -332,6 +337,9 @@ def cmd_candidates(args) -> int:
             "posted_date": entry.get("posted_date"),
             "employment_type": entry.get("employment_type"),
         }
+        for field in ("filter_verdict", "remote_label"):
+            if entry.get(field):
+                row[field] = entry[field]
         # Only on a match, so the projection stays compact for everyone else.
         prior = prior_by_company.get(company_key(entry.get("company")))
         if prior:
@@ -351,6 +359,7 @@ def cmd_candidates(args) -> int:
                 "selected": selected,
                 "deferred": max(0, eligible - len(selected)),
                 "excluded_by_tracker": skipped_tracker,
+                "excluded_by_filters": skipped_filters,
                 "total_entries": len(seen),
             },
             indent=2,
@@ -673,6 +682,8 @@ def main() -> int:
     cand.add_argument("--all", action="store_true", help="include every non-skipped status")
     cand.add_argument("--focus", help="substring filter over title, company and stored fit notes")
     cand.add_argument("--limit", type=int, default=DEFAULT_LIMIT, help="0 for no cap")
+    cand.add_argument("--include-filtered", action="store_true",
+                      help="also select jobs your job_filters.json failed")
     cand.set_defaults(func=cmd_candidates)
 
     sweep = sub.add_parser("sweep", parents=[common], help="rule 6's expiry pass, no fetch")

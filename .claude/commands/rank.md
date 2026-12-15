@@ -17,6 +17,7 @@ Follow these steps **in order**.
 - `--all` → re-rank every job that has not been applied to, including previously ranked ones (useful after the profile changes)
 - `--limit <N>` → maximum number of jobs to score this run (default 10)
 - `--top <N>` → shortlist size (default 5)
+- `--include-filtered` → also rank jobs the user's own filters (`job_filters.json`, see `FILTERS.md`) marked `fail`
 
 `--limit` bounds the expensive fetch-and-score work; `--top` only bounds how many scored jobs appear in the shortlist. They are independent: jobs beyond `--limit` are deferred, not silently discarded.
 
@@ -32,7 +33,7 @@ Never read `job_scraper/seen_jobs.json` into the conversation. It holds every jo
 python3 tools/rank_state.py candidates --limit 10          # add --all / --focus "<text>" per Step 0
 ```
 
-It applies the status filter (`new` and `unreachable`, or any status with `--all`), the tracker exclusion (any company+role already in `job_search_tracker.csv` is out of scope regardless of flags - it has been applied to or consciously tracked), the focus filter, and `--limit`, then prints one compact object per candidate (`key`, `title`, `company`, `url`, `portal`, `deadline`, `posted_date`, `employment_type`, and `prior_outcome` only when Step 3's rule 8 applies) plus the counts: `eligible`, `deferred` (eligible beyond the limit, kept at their current status so a later run continues the backlog), `excluded_by_tracker`.
+It applies the status filter (`new` and `unreachable`, or any status with `--all`), the tracker exclusion (any company+role already in `job_search_tracker.csv` is out of scope regardless of flags - it has been applied to or consciously tracked), the focus filter, and `--limit`, then prints one compact object per candidate (`key`, `title`, `company`, `url`, `portal`, `deadline`, `posted_date`, `employment_type`, `filter_verdict` and `remote_label` when `/scrape` stored them, and `prior_outcome` only when Step 3's rule 8 applies) plus the counts: `eligible`, `deferred` (eligible beyond the limit, kept at their current status so a later run continues the backlog), `excluded_by_tracker`, `excluded_by_filters` (jobs the user's filters marked `fail`, left out unless `--include-filtered`). A candidate with `filter_verdict: review` is ranked normally but carries a visible ⚠ in Step 5 with its remote label, like a location FLAG: a filter could not be checked from the posting, so the user should look.
 
 Before applying `--limit`, the helper orders eligible candidates by saved fit (high, medium, low, then missing or unknown) and keeps the saved order within each level.
 

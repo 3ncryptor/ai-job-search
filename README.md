@@ -256,6 +256,10 @@ If you prefer editing files directly instead of using `/setup`:
 | `07-interview-prep.md` | Your STAR examples from actual experience |
 | `search-queries.md` | Job search queries for your skills and location |
 
+### Your own filters
+
+`/scrape` labels every new posting against filters you set yourself in `job_filters.json`: hiring region (worldwide, your countries, or region-locked), time-zone overlap, minimum pay in any currency converted to your home currency (with an option to keep roles that list no pay), role type and duration, YC backing or funding stage, skills match, posting age and how to apply. Run `python3 tools/job_filters.py init` to start from the example file, change a value for one run with `/scrape --filter pay.min_amount=50000`, and re-apply changed filters to stored jobs with `python3 tools/job_filters.py rescreen --write`. `job_filters.json` is gitignored, so your numbers stay out of a public fork. All settings are in [FILTERS.md](FILTERS.md).
+
 ### Updating your search queries
 
 As your priorities evolve, you can reconfigure just the job search without re-running the full profile setup:
@@ -424,6 +428,7 @@ ai-job-search/
 │   ├── convert_salary_excel.py        # Convert salary Excel to JSON
 │   ├── fetch_page.py                  # GET-only browser-header retry for 403s (robots.txt enforced)
 │   ├── install_portal_clis.py         # Install every discovered portal CLI (bun install)
+│   ├── job_filters.py                 # Your own filters (job_filters.json): verdict and remote label per posting
 │   ├── job_key.py                     # Canonical job key (company + title slug) shared by /scrape and /rank
 │   ├── lint_skills.py                 # CI lint for skills, commands, settings.json
 │   ├── page_decode.py                 # Decode a saved page by its declared charset (EUC-KR, Shift_JIS, ...)
