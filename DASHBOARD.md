@@ -12,10 +12,30 @@ It opens http://127.0.0.1:8765. Use `--port 8766` if that port is busy. Stop it 
 
 | View | Reads | What you can do |
 |---|---|---|
-| **Leads** | `job_scraper/seen_jobs.json` (written by `/scrape` and `/rank`) | Browse every lead with its filter verdict, remote label, pay and rank score. Switch between Open, Shortlisted, Needs a look, Filtered out, Skipped and All, search by title or company, open the posting, and **Shortlist** or **Skip** a lead (Undo takes either back). |
-| **Applications** | `job_search_tracker.csv` | Read your applications, newest first. `/apply`, `/status` and `/outcome` still own this file, so it is read only here. |
+| **Leads** | `job_scraper/seen_jobs.json` (written by `/scrape` and `/rank`) | Browse every lead with its filter verdict, remote label, pay and rank score. Leads are grouped by where they stand. The sidebar switches between Active, Shortlisted, Needs a look, Filtered out, Skipped and All leads. Select a lead to see its details on the right: pay, remote label, fit score, the filter notes, strengths and gaps. From there you can open the posting, or **Shortlist** or **Skip** the lead (Undo takes either back). |
+| **Applications** | `job_search_tracker.csv` | Read your applications, grouped by status, with details on the right. `/apply`, `/status` and `/outcome` still own this file, so it is read only here. |
 | **Drafts** | `cv/main_*`, `cover_letters/cover_*`, `drafts/emails/*` | Read each tailored CV, cover letter and email draft, grouped by company and role. A PDF shows as it will look; `.tex`, `.typ`, `.md`, `.txt` and `.eml` show as text. Mark a draft **Approve** or **Reject** to keep track of what you've checked. |
 | **Filters** | `job_filters.json` (see [FILTERS.md](FILTERS.md)) | Change any filter in a form and save. Saving checks the values, writes the file, and re-checks every stored lead, then tells you how many now pass, need a look or are filtered out. Nothing is deleted. |
+
+## Finding your way
+
+The layout follows tools like Linear: a sidebar of views, dense list rows with a status icon and fit bars (filled from the `/rank` score), and a details panel for the row you have selected. On a narrow window the list and the details take turns.
+
+Most things have a key:
+
+| Key | Does |
+|---|---|
+| `Ctrl K` (`⌘ K` on a Mac) | Open the command menu: jump to any view or act on the selected lead or draft |
+| `1` `2` `3` `4` | Leads, Applications, Drafts, Filters |
+| `J` / `K` or `↓` / `↑` | Move through the list |
+| `Enter` | Open details (on a narrow window) |
+| `S` / `X` / `U` | Shortlist, skip, or undo the last decision |
+| `O` | Open the posting in a new tab |
+| `A` / `R` | Approve or reject the selected draft |
+| `/` | Search |
+| `Ctrl Enter` | Save filters |
+| `?` | Show these keys |
+| `Esc` | Close the menu or go back |
 
 ## What it changes
 
