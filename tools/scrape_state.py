@@ -124,6 +124,13 @@ def run(args) -> int:
         print(json.dumps({"selected": selected, **counts}, ensure_ascii=False))
         return 0
 
+    # The user's own filters (job_filters.json plus any --set for this run)
+    # label each entry; they never block storage, so a job a filter fails is
+    # still remembered and never re-fetched. Imported here so `candidates`
+    # and `history` run without it.
+    import job_filters
+
+    filters = job_filters.load_config(getattr(args, "filters", None), getattr(args, "set", None))
     added = []
     for job in selected:
         for field in ("first_seen", "posted_date", "deadline", "fit", "status", "portal", "source"):
@@ -140,12 +147,18 @@ def run(args) -> int:
             # abandon the batch.
             counts["already_seen"] += 1
             continue
+        job.update(job_filters.screen(job, filters))
+        # The posting text fed the filters; the facts keep what they need, so
+        # the full description stays out of the ever-growing history.
+        job.pop("description", None)
         seen[key] = job
         added.append(key)
     if added:
         args.state.parent.mkdir(parents=True, exist_ok=True)
         save_state(args.state, doc)
-    print(json.dumps({"added": added, **counts}, ensure_ascii=False))
+    verdicts = {key: seen[key]["filter_verdict"] for key in added}
+    filtered = {v: sum(1 for x in verdicts.values() if x == v) for v in job_filters.VERDICTS}
+    print(json.dumps({"added": added, "filters": filtered, "verdicts": verdicts, **counts}, ensure_ascii=False))
     return 0
 
 
@@ -156,7 +169,10 @@ def main() -> int:
     parser.add_argument("--results", type=Path)
     parser.add_argument("--portal")
     parser.add_argument("--domain")
+    parser.add_argument("--set", action="append", default=[], metavar="KEY=VALUE",
+                        help="override one filter setting for this run (store only), e.g. pay.min_amount=50000")
     args = parser.parse_args()
+    args.filters = None  # job_filters.json at the repo root
     args.state, args.tracker = STATE, TRACKER
     try:
         if args.command != "history" and args.results is None:

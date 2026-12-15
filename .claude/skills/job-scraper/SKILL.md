@@ -35,6 +35,7 @@ The user triggers this skill by saying things like:
 Optional arguments:
 - A focus area, e.g. "/scrape data science" or "/scrape geophysics"
 - "broad" to run all search categories, e.g. "/scrape broad"
+- `--filter KEY=VALUE` (repeatable) to override one of your job filters for this run, e.g. "/scrape --filter pay.min_amount=100000" - passed to Step 4's `store` as `--set KEY=VALUE`; see `FILTERS.md`
 - "health" to run the portal health check only (Step 4.75), without searching, deduplicating, or presenting jobs - e.g. "/scrape health", or "/scrape health <portal-name>" to probe one portal even if disabled
 
 ---
@@ -196,7 +197,9 @@ Pass each entry object (without the outer `seen` map or key) to the tool; includ
 python3 tools/scrape_state.py store --results "<temporary fetched jobs.json>"
 ```
 
-The tool rechecks deduplication against the current state and tracker, computes keys, and atomically adds only new entries to `job_scraper/seen_jobs.json`. Use its `added` keys to present only newly stored jobs. It leaves every older entry and its `/rank` fields untouched. Do not read or rewrite the full state file in the conversation.
+Add `--set KEY=VALUE` once per `--filter` the user gave in the invocation. Include the posting's `description` text and any `salary` or `workplace_type` the portal returned in each entry: the user's own filters (`job_filters.json`, see `FILTERS.md`) read them to label the job, and `store` drops `description` before saving, keeping only the extracted `filter_facts`.
+
+The tool rechecks deduplication against the current state and tracker, computes keys, and atomically adds only new entries to `job_scraper/seen_jobs.json`. Each added entry carries `filter_verdict` (`pass`, `review` or `fail`), `remote_label` (`remote_open`, `remote_region_locked`, `hybrid_onsite` or `unknown`) and `filter_reasons`; the output's `verdicts` maps each added key to its verdict. Filters only label: they never block storage, so a failed job is still deduplicated on later runs. Use its `added` keys to present only newly stored jobs. It leaves every older entry and its `/rank` fields untouched. Do not read or rewrite the full state file in the conversation.
 
 The `portal` field records which CLI skill produced the job (results are already tagged per portal in Step 1b - persist that tag here). Entries written before this field existed lack it; the health check (Step 4.75) attributes those by matching the URL's domain against each portal's base URL, so do not backfill.
 
@@ -254,7 +257,7 @@ Scraper-based portal CLIs rot silently: when a portal changes its markup, the pa
 
 ### Step 5: Present Results
 
-Present new jobs in a table sorted by fit (high first). When Step 1b skipped
+Present new jobs in a table sorted by fit (high first), leaving out jobs whose `filter_verdict` is `fail`: report their count in one line (`filtered out: N by your filters`) with the commonest reasons, and offer to list them. Mark a `review` job's Title cell with ⚠ and its first `filter_reasons` entry ("⚠ hiring region not stated"), so a job held for the user's check is never shown as a clean match. When Step 1b skipped
 portals (`enabled: false`), report them with the `skipped (disabled):` line below
 so opting one out stays visible rather than silent; omit the line when nothing
 was skipped. When any portal's results came from the Step 1c fallback this run
