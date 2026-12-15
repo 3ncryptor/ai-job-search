@@ -96,6 +96,13 @@ class RemoteLabelTests(unittest.TestCase):
         r = verdict({"title": "Intern", "location": "Toronto", "description": "Great team."})
         self.assertEqual((r["filter_verdict"], r["remote_label"]), ("review", "unknown"))
 
+    def test_remote_without_a_region_is_held_not_assumed_worldwide(self):
+        r = verdict({"title": "Intern", "location": "Remote", "description": "Python internship."})
+        self.assertEqual((r["filter_verdict"], r["remote_label"]), ("review", "unknown"))
+        self.assertIn("region: remote, but the posting doesn't say where it hires", r["filter_reasons"])
+        self.assertEqual(verdict({"title": "Intern", "location": "Remote"}, "region.mode=anywhere")["remote_label"],
+                         "remote_open")
+
     def test_structured_workplace_field_wins(self):
         r = verdict({"title": "AI Intern", "location": "Bengaluru, India", "workplace_type": "Remote"},
                     "region.countries=India")
@@ -117,15 +124,15 @@ class PayTests(unittest.TestCase):
         self.assertIsNone(self.facts("We raised $10M in our seed round."))
 
     def test_floor_converts_currency_and_period(self):
-        job = {"title": "Intern", "location": "Remote", "description": "Stipend $1,000 per month"}
+        job = {"title": "Intern", "location": "Remote (worldwide)", "description": "Stipend $1,000 per month"}
         floor = ("pay.currency=INR", "pay.period=month")
         self.assertEqual(verdict(job, *floor, "pay.min_amount=50000")["filter_verdict"], "pass")   # about 83,000 INR
         self.assertEqual(verdict(job, *floor, "pay.min_amount=100000")["filter_verdict"], "fail")
-        yearly = {"title": "Intern", "location": "Remote", "salary": "$30,000 a year"}
+        yearly = {"title": "Intern", "location": "Remote (worldwide)", "salary": "$30,000 a year"}
         self.assertEqual(verdict(yearly, *floor, "pay.min_amount=200000")["filter_verdict"], "pass")  # 2,500 USD a month
 
     def test_unlisted_pay_is_kept_or_held(self):
-        job = {"title": "Intern", "location": "Remote"}
+        job = {"title": "Intern", "location": "Remote (worldwide)"}
         self.assertEqual(verdict(job, "pay.min_amount=1000")["filter_verdict"], "pass")
         held = verdict(job, "pay.min_amount=1000", "pay.keep_unlisted=false", 'review_when_unknown=["region","pay"]')
         self.assertEqual(held["filter_verdict"], "review")
@@ -146,14 +153,14 @@ class PayTests(unittest.TestCase):
 
 class OtherFilterTests(unittest.TestCase):
     def test_timezone_overlap(self):
-        job = {"title": "Dev", "location": "Remote", "description": "Core hours in EST."}
+        job = {"title": "Dev", "location": "Remote (worldwide)", "description": "Core hours in EST."}
         home = ("timezone.home_utc_offset=5.5",)
         self.assertEqual(verdict(job, *home, "timezone.min_overlap_hours=1")["filter_verdict"], "fail")
-        cet = {"title": "Dev", "location": "Remote", "description": "Team on UTC+1."}
+        cet = {"title": "Dev", "location": "Remote (worldwide)", "description": "Team on UTC+1."}
         self.assertEqual(verdict(cet, *home, "timezone.min_overlap_hours=3")["filter_verdict"], "pass")
 
     def test_role_type_duration_company_skills_age_and_apply(self):
-        job = {"title": "ML Intern", "location": "Remote", "posted_date": "2026-12-01",
+        job = {"title": "ML Intern", "location": "Remote (worldwide)", "posted_date": "2026-12-01",
                "url": "https://jobs.ashbyhq.com/acme/1",
                "description": "A 6-month internship at a YC W24 company. Python and PyTorch."}
         ok = ("role.types=internship", "role.max_duration_months=6", "company.yc_only=true",
@@ -166,7 +173,7 @@ class OtherFilterTests(unittest.TestCase):
             self.assertEqual(verdict(job, *bad)["filter_verdict"], "fail", bad)
 
     def test_rescreen_uses_stored_facts(self):
-        job = {"title": "Intern", "location": "Remote", "description": "Stipend $500 per month"}
+        job = {"title": "Intern", "location": "Remote (worldwide)", "description": "Stipend $500 per month"}
         seen = {"k": {**job, **verdict(job)}, "old": {"title": "legacy"}}
         counts = jf.rescreen(seen, config("pay.min_amount=1000"), TODAY)
         self.assertEqual(seen["k"]["filter_verdict"], "fail")
@@ -194,7 +201,7 @@ class WiringTests(unittest.TestCase):
         return json.loads(out.getvalue())
 
     def entry(self, title, text):
-        return {"title": title, "company": "Acme", "url": f"https://jobs.test/{title}", "location": "Remote",
+        return {"title": title, "company": "Acme", "url": f"https://jobs.test/{title}", "location": "Remote (worldwide)",
                 "description": text, "first_seen": "2026-12-15", "posted_date": None, "deadline": None,
                 "fit": "high", "status": "new", "portal": "x", "source": "cli"}
 
