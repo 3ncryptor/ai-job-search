@@ -273,7 +273,8 @@ class WiringTests(unittest.TestCase):
         results = self.root / "results.json"
         results.write_text(json.dumps(jobs), encoding="utf-8")
         args = argparse.Namespace(command="store", results=results, state=self.state, tracker=self.tracker,
-                                  filters=self.filters, set=list(overrides))
+                                  filters=self.filters, set=list(overrides),
+                                  fit_profile=self.root / "no-fit-profile.json")
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             self.assertEqual(scrape_state.run(args), 0)

@@ -25,7 +25,8 @@ class ScrapeStateTests(unittest.TestCase):
 
     def run_tool(self, command, jobs):
         self.results.write_text(json.dumps(jobs), encoding="utf-8")
-        args = argparse.Namespace(command=command, results=self.results, state=self.state, tracker=self.tracker)
+        args = argparse.Namespace(command=command, results=self.results, state=self.state, tracker=self.tracker,
+                                  fit_profile=self.root / "no-fit-profile.json")
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
             self.assertEqual(scrape_state.run(args), 0)

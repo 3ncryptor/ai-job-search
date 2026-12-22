@@ -128,9 +128,16 @@ def run(args) -> int:
     # label each entry; they never block storage, so a job a filter fails is
     # still remembered and never re-fetched. Imported here so `candidates`
     # and `history` run without it.
+    import fit_score
     import job_filters
 
     filters = job_filters.load_config(getattr(args, "filters", None), getattr(args, "set", None))
+    # A broken fit profile costs the fit fields, never the run's jobs.
+    try:
+        fit_profile = fit_score.profile_if_present(getattr(args, "fit_profile", None) or fit_score.PROFILE)
+    except ValueError as exc:
+        print(f"scrape_state: no fit scores this run: {exc}", file=sys.stderr)
+        fit_profile = None
     added = []
     for job in selected:
         for field in ("first_seen", "posted_date", "deadline", "fit", "status", "portal", "source"):
@@ -148,6 +155,9 @@ def run(args) -> int:
             counts["already_seen"] += 1
             continue
         job.update(job_filters.screen(job, filters))
+        # With a fit profile, a keyword fit score while the description is still here.
+        if fit_profile:
+            job.update(fit_score.baseline(job, fit_profile))
         # The posting text fed the filters; the facts keep what they need, so
         # the full description stays out of the ever-growing history.
         job.pop("description", None)
@@ -173,6 +183,7 @@ def main() -> int:
                         help="override one filter setting for this run (store only), e.g. pay.min_amount=50000")
     args = parser.parse_args()
     args.filters = None  # job_filters.json at the repo root
+    args.fit_profile = None  # fit_profile.json at the repo root
     args.state, args.tracker = STATE, TRACKER
     try:
         if args.command != "history" and args.results is None:
