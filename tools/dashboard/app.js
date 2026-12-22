@@ -621,9 +621,10 @@ const FILTER_FORM = [
     ["region.mode", "Region check", "select", "open to me keeps roles you can legally take; anywhere keeps all"],
     ["region.countries", "Countries you can work from", "list", "India, Singapore"],
     ["region.allow_region_locked", "Keep remote roles locked to another region", "bool"],
-    ["workplace.allow", "Workplace", "checks"],
-    ["workplace.onsite_cities", "Cities for hybrid or on-site", "list", "Bengaluru, Pune"],
-    ["workplace.onsite_countries", "Countries for hybrid or on-site", "list", "India"],
+    ["workplace.allow", "Workplace, anywhere", "checks",
+      "A kind ticked here is fine wherever the job is. To take hybrid or on-site roles only in some places, leave them unticked and list the places below"],
+    ["workplace.onsite_cities", "Cities where hybrid or on-site is fine too", "list", "Bengaluru, Pune"],
+    ["workplace.onsite_countries", "Countries where hybrid or on-site is fine too", "list", "India"],
     ["workplace.city_countries", "More cities and their countries", "json"],
   ]],
   ["Time zone", [
