@@ -33,7 +33,7 @@ Confirm the Gmail MCP tools (`mcp__claude_ai_Gmail__*`) are available. If not, t
 3. Build the set of **open applications**: tracker rows whose `status` is not **Final** (per the **Tracker status vocabulary** in `/outcome`). For each, derive its archive folder `documents/applications/<company>_<role>/` by the **Subfolder naming** rule in `documents/README.md` and check whether `outcome.md` exists there. Reuse this exact derived path for any write in Step 7a.
 
    **`drafted` rows stay in this set, and are the reason it is worth searching.** `/apply` writes them but never submits; the user submits by hand and may not think to run `/outcome`. A reply arriving against a row still marked `drafted` is exactly that case, and the row holds the company name the search needs.
-4. If `$ARGUMENTS` named a company, filter this set to the matching row(s) (case-insensitive). No match → tell the user and stop, do not guess.
+4. If `$ARGUMENTS` named a company, filter this set to the matching row(s) (case-insensitive). No match → tell the user and stop, do not guess. Also keep the unfiltered set from item 3, with its company names normalized as in Step 3.2: Step 5 needs it to spot a message that names another open application.
 
 ---
 
@@ -65,6 +65,8 @@ For each returned thread, inspect its messages' IDs against `state.processed_mes
 ## Step 5: Classify Each Unprocessed Message
 
 For each new message, first try to match it to one open application: compare the normalized sender domain / display name / subject / body against the normalized company names from Step 3. No confident match (company genuinely absent, or ambiguous between two tracked companies) → do not propose a write; record it in the Step 6 summary as "unmatched" and move to the next message.
+
+On a company run, also check each match against the unfiltered set Step 2.4 kept. A message that names another open application as well is ambiguous in exactly the way a full run would catch, so propose nothing for it: list it under "Left for the next full sync" in Step 6. Mail from employers whose applications Step 2.4 filtered out goes in that list too, not under "Unmatched".
 
 For a matched message, classify by content (require the signal phrase in the subject or the first few lines - a company name appearing only deep in a forwarded thread or newsletter footer is not a signal):
 
@@ -103,6 +105,9 @@ A row leaving `drafted` shows its date change in the status cell, as row 3 does:
 
 ### Unmatched Emails (no change proposed)
 - "<subject>" from <sender> - looked job-related but couldn't be confidently linked to a tracked application.
+
+### Left for the next full sync (company runs only)
+- "<subject>" from <sender> - belongs to, or also names, another tracked application this run filtered out.
 
 ### Stale Applications (30+ days, no activity)
 - **<Company>** - last activity YYYY-MM-DD, still `<status>`.
@@ -144,6 +149,8 @@ Rows the user skipped are left untouched - no tracker write, no `outcome.md` wri
 ## Step 8: Update State
 
 Add every message ID processed this run - approved, skipped, unmatched, or filtered as noise - to `gmail_sync/state.json`'s `processed_message_ids`, and set `last_sync` to today's date. This makes re-running idempotent - the same email never produces a duplicate proposal, tracker note, or Notes entry.
+
+**With a company argument**, add only the IDs of messages matched to that company's application(s), never an unmatched one, and leave `last_sync` unchanged. A message Step 5 set aside because it also names another open application from Step 2.3's unfiltered set stays unstored too, so the next full run can flag it. Step 3's query still returns ATS and labelled mail from other employers; on this run it is unmatched only because Step 2 filtered their applications out. Storing those IDs, or moving the shared lookback date past mail this run never searched for, would hide another company's reply from the next full run.
 
 ---
 
