@@ -7,6 +7,7 @@ network request.
 import contextlib
 import io
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -308,7 +309,7 @@ class RunTests(unittest.TestCase):
     def test_a_second_run_while_one_is_going_stops(self):
         ws = Workspace(settings={"queries": ["intern"]})
         self.addCleanup(ws.close)
-        with pl._Lock(ws.paths.lock):
+        with pl.RunLock(ws.paths.lock):
             with self.assertRaisesRegex(pl.Busy, "already running"):
                 self.run_pipeline(ws)
 
@@ -319,6 +320,53 @@ class RunTests(unittest.TestCase):
         ws.paths.lock.write_text("12345", encoding="utf-8")  # nobody holds its OS lock
         summary, _ = self.run_pipeline(ws)
         self.assertTrue(summary["ok"])
+
+
+class NotionStepTests(unittest.TestCase):
+    def test_notion_runs_after_the_store_only_when_switched_on(self):
+        ws = Workspace(settings={"queries": ["intern"], "notion": {"enabled": True}})
+        self.addCleanup(ws.close)
+        synced = []
+
+        class Store:
+            def sync(self):
+                synced.append(ws.state())
+                return {"created": 1, "updated": 0, "unchanged": 0, "decisions_pulled": 0}
+
+        with contextlib.redirect_stderr(io.StringIO()):
+            summary = pl.run(ws.paths, today=TODAY, run_portal=fake_portal([]), feeds_search=fake_feeds(),
+                             which=lambda n: "/x", make_store=lambda paths, settings: Store())
+        self.assertEqual(summary["notion"]["created"], 1)
+        self.assertEqual(len(synced[0]), 1)  # the stored job was there to push
+
+    def test_without_a_token_the_run_says_so_and_finishes(self):
+        ws = Workspace(settings={"queries": ["intern"], "notion": {"enabled": True}})
+        self.addCleanup(ws.close)
+        with contextlib.redirect_stderr(io.StringIO()):
+            summary = pl.run(ws.paths, today=TODAY, run_portal=fake_portal([]), feeds_search=fake_feeds(),
+                             which=lambda n: "/x", make_store=lambda paths, settings: None)
+        self.assertIn("NOTION_TOKEN", summary["notion"]["error"])
+        self.assertTrue(summary["ok"])
+
+    def test_the_store_reads_the_run_s_own_files_and_the_token_from_the_environment(self):
+        ws = Workspace(settings={"notion": {"enabled": True, "include_failed": True}})
+        self.addCleanup(ws.close)
+        settings = pl.load_settings(ws.paths.settings)
+        with mock.patch.dict(os.environ, {"NOTION_TOKEN": "secret_0123456789abcdefghijklmnop"}):
+            store = pl.make_notion_store(ws.paths, settings)
+        self.assertEqual(store.state, ws.paths.state)
+        self.assertEqual(store.sync_state, ws.paths.state.parent / "notion_store.json")
+        self.assertTrue(store.include_failed)
+        with mock.patch.object(pl.notion_store, "find_token", return_value=None):
+            self.assertIsNone(pl.make_notion_store(ws.paths, settings))
+
+    def test_off_by_default(self):
+        ws = Workspace(settings={"queries": ["intern"]})
+        self.addCleanup(ws.close)
+        with contextlib.redirect_stderr(io.StringIO()):
+            summary = pl.run(ws.paths, today=TODAY, run_portal=fake_portal([]), feeds_search=fake_feeds(),
+                             which=lambda n: "/x", make_store=lambda paths, settings: self.fail("called"))
+        self.assertEqual(summary["notion"], {"enabled": False})
 
 
 class ModelCallTests(unittest.TestCase):
