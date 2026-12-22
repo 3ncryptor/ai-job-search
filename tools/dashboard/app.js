@@ -423,8 +423,8 @@ function leadDetail(l) {
 function renderLeads() {
   const view = leadView(ui.sub);
   if (!data.leads.length) {
-    return [topbar(["Leads"]), el("div", { class: "body" },
-      empty("pass", "No leads yet", "Run /scrape in Claude Code and they'll show up here."))];
+    return [topbar(["Leads"], btn("Add a lead", "N", openAddLead)), el("div", { class: "body" },
+      empty("pass", "No leads yet", "Run /scrape or the scheduled search, or add one you found yourself."))];
   }
   const list = visibleLeads();
   if (!list.some((l) => l.key === ui.lead)) ui.lead = list.length ? list[0].key : null;
@@ -438,7 +438,7 @@ function renderLeads() {
     onchange: (e) => { ui.fit = e.target.value; ui.reveal = true; render(); },
   }, FIT_FILTERS.map(([value, label]) => el("option", { value, selected: value === ui.fit ? true : null, text: label })));
   return [
-    topbar(["Leads", view[1]], fitSelect, searchBox("Search leads")),
+    topbar(["Leads", view[1]], btn("Add a lead", "N", openAddLead), fitSelect, searchBox("Search leads")),
     el("div", { class: `body split${ui.detail && current ? " show-detail" : ""}` },
       el("div", { class: "pane", id: "pane" }, pane), leadDetail(current)),
   ];
@@ -1003,6 +1003,7 @@ function commands() {
     list.push({ group: "Selected draft", label: "Mark as rejected", key: "R", run: () => markDraft(draft, "rejected") });
     if (draft.mark) list.push({ group: "Selected draft", label: "Clear the mark", run: () => markDraft(draft, null) });
   }
+  list.push({ group: "Leads", label: "Add a lead", key: "N", run: openAddLead });
   list.push({ group: "Help", label: "Keyboard shortcuts", key: "?", run: openHelp });
   list.push({ group: "Help", label: "Reload your files", run: () => load(true) });
   return list;
@@ -1065,6 +1066,56 @@ function openPalette() {
   input.focus();
 }
 
+// A posting found by hand, such as a post on X: stored through the same filters and fit score as a run.
+function openAddLead() {
+  ui.overlay = "add";
+  const field = (name, label, attrs) => el("label", { class: "a-field" }, el("span", { text: label }),
+    el(attrs && attrs.rows ? "textarea" : "input", { name, ...(attrs && attrs.rows ? {} : { type: "text" }), ...attrs }));
+  const status = el("p", { class: "a-status", role: "status" });
+  const submit = el("button", { type: "submit", class: "btn primary" }, "Add lead");
+  const form = el("form", { class: "add", role: "dialog", "aria-modal": "true", "aria-label": "Add a lead", novalidate: true },
+    el("h2", { text: "Add a lead" }),
+    el("p", { class: "muted", text: "Paste a post or posting you found. It goes through your filters and skills match like any other lead; nothing is sent anywhere." }),
+    field("url", "Link to the post or posting", { required: true, placeholder: "https://", inputmode: "url" }),
+    field("title", "Role", { required: true, placeholder: "ML intern" }),
+    field("company", "Company", { required: true }),
+    field("location", "Where", { placeholder: "Remote, or a city and country" }),
+    field("salary", "Pay, as it's written", { placeholder: "INR 60,000 a month" }),
+    field("description", "The post's text", { rows: 6, placeholder: "Paste it here, so the filters and skills match can read it" }),
+    status,
+    el("div", { class: "a-actions" }, el("button", { type: "button", class: "btn ghost", onclick: closeOverlay }, "Cancel"),
+      submit));
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const lead = {};
+    for (const node of form.querySelectorAll("[name]")) lead[node.name] = node.value.trim();
+    if (!lead.url || !lead.title || !lead.company) { status.textContent = "Add the link, the role and the company."; return; }
+    status.textContent = "Adding…";
+    submit.disabled = true;
+    try {
+      const result = await api("/api/leads/add", { lead });
+      if (!result.added) { status.textContent = `Not added: ${result.reason}.`; return; }
+      closeOverlay();
+      data = await api("/api/state");
+      // Show it: all leads, with no search or fit filter hiding it.
+      ui.lead = result.added;
+      ui.query = "";
+      ui.fit = "any";
+      ui.reveal = true;
+      const verdict = { pass: "it passes your filters", review: "it needs a look", fail: "your filters fail it" }[result.verdict];
+      toast(verdict ? `Added ${lead.title}: ${verdict}.` : `Added ${lead.title}.`);
+      if (location.hash === "#leads/all") route();
+      else location.hash = "leads/all";  // route() asks first if a settings page has unsaved changes
+    } catch (err) {
+      status.textContent = err.message;
+    } finally {
+      submit.disabled = false;
+    }
+  });
+  layer.replaceChildren(scrim(form));
+  form.querySelector('[name="url"]').focus();
+}
+
 function openHelp() {
   ui.overlay = "help";
   const keys = [
@@ -1074,6 +1125,7 @@ function openHelp() {
     ["Move through the list", ["J", "K"]],
     ["Open details", ["↵"]],
     ["Shortlist, skip or undo a lead", ["S", "X", "U"]],
+    ["Add a lead", ["N"]],
     ["Open the posting", ["O"]],
     ["Approve or reject a draft", ["A", "R"]],
     ["Search", ["/"]],
@@ -1140,6 +1192,7 @@ document.addEventListener("keydown", (e) => {
     if (key === "s" && lead) decide(lead, "shortlist");
     else if (key === "x" && lead) decide(lead, "skip");
     else if (key === "u") undoLead();
+    else if (key === "n") { e.preventDefault(); openAddLead(); }
     else if (key === "o") openPosting(lead);
   } else if (ui.view === "drafts") {
     const d = currentDraft();

@@ -7,7 +7,8 @@
 
 What you can do in it:
   Leads         browse what /scrape found (job_scraper/seen_jobs.json) with
-                your filters' verdicts, and shortlist or skip each one
+                your filters' verdicts, shortlist or skip each one, and add a
+                lead you found yourself (a post's link and text)
   Applications  read your job_search_tracker.csv
   Drafts        read tailored CVs, cover letters and email drafts, and mark
                 each approved or rejected
@@ -376,6 +377,21 @@ class Workspace:
         if broken:
             raise ValueError(f"{broken}. Fix or delete {path.name} by hand first, so nothing in it is lost.")
 
+    def add_lead(self, lead) -> dict:
+        """Store a posting the user found themselves, through the same filters and fit score as a run."""
+        paths = pipeline.Paths(settings=self.pipeline_settings, filters=self.filters, fit_profile=self.fit_profile,
+                               watchlist=self.watchlist, state=self.state, tracker=self.tracker,
+                               last_run=self.root / "job_scraper" / "last_run.json", lock=self.run_lock,
+                               portals=self.root / ".agents" / "skills")
+        with self._writing_jobs():
+            report = pipeline.store_lead(paths, lead)
+        self._forget_notion()
+        if not report.get("added"):
+            reason = "you've applied to it" if report.get("already_applied") else "it's already in your leads"
+            return {"added": None, "reason": reason}
+        key = report["added"][0]
+        return {"added": key, "verdict": (report.get("verdicts") or {}).get(key)}
+
     def save_pipeline(self, config: dict) -> dict:
         """Write pipeline_settings.json: only what differs from the defaults, after checking it.
 
@@ -627,6 +643,8 @@ def make_handler(ws: Workspace, token: str, port_ref: dict):
                     result = ws.save_filters(data.get("filters"))
                 elif path == "/api/drafts/mark":
                     result = ws.set_mark(data.get("path"), data.get("mark"))
+                elif path == "/api/leads/add":
+                    result = ws.add_lead(data.get("lead"))
                 elif path == "/api/settings/pipeline":
                     result = ws.save_pipeline(data.get("settings"))
                 elif path == "/api/settings/fit-profile":

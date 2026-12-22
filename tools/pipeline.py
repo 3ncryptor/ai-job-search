@@ -441,6 +441,48 @@ def _store(paths: Paths, entries: list) -> dict:
     return json.loads(report.getvalue())
 
 
+MANUAL_FIELDS = {"title": 300, "company": 200, "url": 2000, "location": 200, "salary": 200, "description": 20000}
+
+
+def store_lead(paths: Paths, lead: dict, today: date | None = None) -> dict:
+    """Store one posting the user found themselves, the way a run stores a hit: filters, fit score, dedupe.
+
+    For the dashboard's Add a lead. The caller holds RunLock. Raises ValueError for a bad lead.
+    Returns scrape_state's report ("added" is empty when the posting was already known).
+    """
+    if not isinstance(lead, dict):
+        raise ValueError("a lead must be an object")
+    hit = {}
+    for field, limit in MANUAL_FIELDS.items():
+        value = lead.get(field)
+        if value is None or value == "":
+            continue
+        if not isinstance(value, str) or len(value) > limit:
+            raise ValueError(f"{field} must be text of at most {limit} characters")
+        hit[field] = value.strip()
+    if not hit.get("title"):
+        raise ValueError("a lead needs a title")
+    if not hit.get("url"):
+        raise ValueError("a lead needs the link to its posting")
+    if not hit.get("company"):
+        # Leads are told apart by company and role, so two "ML intern" posts with no company would be one.
+        raise ValueError("a lead needs its company")
+    try:
+        settings = load_settings(paths.settings)
+    except ValueError:
+        settings = _merge(DEFAULT_SETTINGS, {})  # fit bands for a lead don't wait on a settings file
+    try:
+        profile = fit_score.profile_if_present(paths.fit_profile)
+    except ValueError:
+        profile = None
+    entry = _entry({**hit, "portal": "manual", "source": "manual"}, today or date.today(), profile,
+                   settings["fit_bands"])
+    try:
+        return _store(paths, [entry])
+    except ValueError as exc:  # scrape_state names what's wrong, such as a link that isn't http(s)
+        raise ValueError(str(exc).removeprefix("job 1: ")) from None
+
+
 def ask_claude(prompt: str, settings: dict) -> str:
     """Claude Code's answer to one reading prompt. Raises RuntimeError on failure."""
     reading = settings["reading"]

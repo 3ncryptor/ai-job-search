@@ -94,6 +94,16 @@ class ScrapeStateTests(unittest.TestCase):
         out = self.run_tool("store", [unnamed, named])
         self.assertEqual(out["added"], ["unknown-company_data-scientist", "fresh_builder"])
 
+    def test_a_lead_added_by_hand_is_stored_and_an_unknown_source_is_not(self):
+        extra = {"first_seen": "2026-12-22", "posted_date": None, "deadline": None, "fit": "medium",
+                 "status": "new", "portal": "manual"}
+        out = self.run_tool("store", [{"title": "Intern", "company": "Tiny", "url": "https://x.test/1",
+                                       "source": "manual", **extra}])
+        self.assertEqual(out["added"], ["tiny_intern"])
+        with self.assertRaisesRegex(ValueError, "invalid portal or source"):
+            self.run_tool("store", [{"title": "Other", "company": "Tiny", "url": "https://x.test/2",
+                                     "source": "scraper", **extra}])
+
     def test_store_adds_only_new_jobs_and_preserves_ranked_history(self):
         old = {"legacy_key": {"title": "Engineer", "company": "Acme", "url": "https://jobs.test/old", "status": "ranked", "rank_score": 91}}
         self.state.parent.mkdir()

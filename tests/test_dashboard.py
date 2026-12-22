@@ -330,6 +330,32 @@ class RunLockTest(Fixture):
         ws.set_decision("a", "shortlist")
 
 
+class AddLeadTest(Fixture):
+    def test_a_lead_found_by_hand_goes_through_the_filters_and_fit_score(self):
+        (self.root / "fit_profile.json").write_text(json.dumps({"skills": [{"name": "Python", "level": "strong"}]}),
+                                                    encoding="utf-8")
+        lead = {"url": "https://x.com/founder/status/1", "title": "ML intern", "company": "Tiny AI",
+                "location": "Remote", "salary": "", "description": "Remote ML internship, Python and SQL."}
+        status, _, body, _ = self.request("POST", "/api/leads/add", {"lead": lead})
+        self.assertEqual(status, 200, body)
+        key = json.loads(body)["added"]
+        entry = self.seen()[key]
+        self.assertEqual((entry["portal"], entry["source"]), ("manual", "manual"))
+        self.assertIn("filter_verdict", entry)
+        self.assertEqual(entry["fit_matched"], ["python"])
+        self.assertNotIn("description", entry)  # it fed the filters; the history keeps only what they found
+        again = json.loads(self.request("POST", "/api/leads/add", {"lead": lead})[2])
+        self.assertEqual((again["added"], again["reason"]), (None, "it's already in your leads"))
+
+    def test_a_lead_needs_a_title_a_company_and_an_http_link(self):
+        for lead in ({"url": "https://x.test/1"}, {"title": "Intern"}, {"title": "Intern", "url": "https://x.test/1"},
+                     {"title": "Intern", "company": "A", "url": "javascript:alert(1)"},
+                     {"title": "x" * 301, "company": "A", "url": "https://x.test/1"}):
+            status, _, body, _ = self.request("POST", "/api/leads/add", {"lead": lead})
+            self.assertEqual(status, 400, (lead, body))
+        self.assertEqual(len(self.seen()), 3)
+
+
 class SettingsTest(Fixture):
     """Every rule the search runs on can be changed from the page, and is checked before it is saved."""
 
