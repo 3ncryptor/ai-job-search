@@ -25,7 +25,9 @@
       "Bash(python tools/story_stats.py:*)",
       "Bash(python3 tools/story_stats.py:*)",
       "Bash(python tools/company_feeds.py:*)",
-      "Bash(python3 tools/company_feeds.py:*)"
+      "Bash(python3 tools/company_feeds.py:*)",
+      "Bash(bun run .agents/skills/linkedin-search/cli/src/cli.ts:*)",
+      "Bash(bun run .agents/skills/himalayas-search/cli/src/cli.ts:*)"
     ],
     "ask": [
       "Edit(.claude/settings.json)",
