@@ -1,0 +1,4 @@
+{
+  "_comment": "Companies whose own job boards tools/company_feeds.py reads. Run `python3 tools/company_feeds.py init` to copy this to job_watchlist.json (gitignored), then add one entry per company: {\"name\": \"Acme\", \"ats\": \"greenhouse\", \"slug\": \"acme\"}. ats is greenhouse, lever or ashby; slug is the board name in the company's careers URL; a Lever board hosted in the EU adds \"region\": \"eu\". COMPANY_FEEDS.md explains how to find both.",
+  "companies": []
+}

@@ -30,6 +30,8 @@ salary_data.json
 **/job_scraper/notion_sync.json
 # Approve/reject marks from the dashboard (tools/dashboard.py).
 **/job_scraper/review_marks.json
+# Your company watchlist for tools/company_feeds.py.
+job_watchlist.json
 **/job_scraper/*.md
 *_BehavioralReport.pdf
 linkedin_Profile.pdf

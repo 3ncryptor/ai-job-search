@@ -172,6 +172,11 @@ class OtherFilterTests(unittest.TestCase):
                     ("posting.max_age_days=7",), ("apply.methods=email",), ("company.stages=series_b",)):
             self.assertEqual(verdict(job, *bad)["filter_verdict"], "fail", bad)
 
+    def test_an_internship_stated_by_the_board_counts_without_the_word_in_the_title(self):
+        job = {"title": "Software Engineer", "employment_type": "internship", "location": "Remote (worldwide)"}
+        self.assertEqual(verdict(job, "role.types=internship")["filter_verdict"], "pass")
+        self.assertEqual(verdict(job, "role.types=full_time")["filter_verdict"], "fail")
+
     def test_rescreen_uses_stored_facts(self):
         job = {"title": "Intern", "location": "Remote (worldwide)", "description": "Stipend $500 per month"}
         seen = {"k": {**job, **verdict(job)}, "old": {"title": "legacy"}}

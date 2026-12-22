@@ -521,7 +521,7 @@ def _role_type(job: dict, text: str) -> str | None:
     if re.search(r"\bintern(ship)?s?\b|\btrainee\b", title):
         return "internship"
     etype = job.get("employment_type")
-    if etype in ("full_time", "part_time", "contract", "freelance"):
+    if etype in ROLE_TYPES:  # a portal or board that states the type, internship included
         return etype
     if re.search(r"\binternship\b", text, re.I):
         return "internship"

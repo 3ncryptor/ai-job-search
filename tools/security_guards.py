@@ -115,6 +115,11 @@ ALLOWED_PERMISSIONS = {
     # /story. Prints one JSON object of totals; reads, never writes.
     "Bash(python tools/story_stats.py:*)",
     "Bash(python3 tools/story_stats.py:*)",
+    # /scrape's company feeds. GET-only, to three fixed board API hosts, each
+    # path checked against robots.txt first; writes only job_watchlist.json
+    # (`init`, from the committed example).
+    "Bash(python tools/company_feeds.py:*)",
+    "Bash(python3 tools/company_feeds.py:*)",
 }
 
 # Rules that must stay in .claude/settings.json permissions.ask. An ask rule
@@ -334,6 +339,8 @@ ALLOWED_SKILL_TOOLS = {
     "Bash(python3 tools/posting_guard.py:*)",
     "Bash(python tools/scrape_state.py:*)",
     "Bash(python3 tools/scrape_state.py:*)",
+    "Bash(python tools/company_feeds.py:*)",
+    "Bash(python3 tools/company_feeds.py:*)",
 }
 
 # The tools a shipped .claude/agents/*.md may list. These agents read untrusted
