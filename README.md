@@ -278,6 +278,10 @@ List your skills and levels in `fit_profile.json` (`python3 tools/fit_score.py i
 
 `python3 tools/pipeline.py run` finds, deduplicates, filters and scores new postings without a chat, so a cron or launchd schedule can run it while your laptop is on. Its settings, including which sources run and whether Claude Code reads postings for their skills, are in `pipeline_settings.json`. Details in [PIPELINE.md](PIPELINE.md).
 
+### Notion as the store
+
+`python3 tools/notion_store.py sync` keeps a Notion database in step with what `/scrape` and the scheduled runs found: one row per posting with its fit score, pay and your filters' verdict, and a Decision column whose shortlist or skip comes back into the repo on the next sync. Unlike `/notion-sync`, it runs without a chat, through a Notion integration token you keep in `.env`. Setup in [NOTION_STORE.md](NOTION_STORE.md).
+
 ### The dashboard
 
 `python3 tools/dashboard.py --open` starts a small local page at http://127.0.0.1:8765 where you can browse what `/scrape` found with your filters' verdicts, shortlist or skip leads (`/rank` puts shortlisted jobs first and leaves skipped ones out), read your applications, preview tailored CVs, cover letters and email drafts side by side and mark each approved or rejected, and change your filters. It needs nothing installed beyond Python, listens on your own computer only, and never sends email or submits an application: every button only changes a file in this folder. Details in [DASHBOARD.md](DASHBOARD.md).

@@ -50,6 +50,7 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import company_feeds  # noqa: E402
 import fit_score  # noqa: E402
+import notion_store  # noqa: E402
 import scrape_state  # noqa: E402
 from job_key import make_key  # noqa: E402
 from rank_state import load_state, save_state, tracker_pairs  # noqa: E402
@@ -104,7 +105,12 @@ DEFAULT_SETTINGS = {
         "timeout_seconds": 180,
         "command": ["claude", "-p", "--output-format", "text", "--max-turns", "1"],
     },
+    # Push to the Notion database after each run (tools/notion_store.py; needs NOTION_TOKEN and setup).
+    "notion": {"enabled": False, "include_failed": False},
 }
+
+
+LOCK = ROOT / "job_scraper" / "pipeline.lock"
 
 
 class Busy(Exception):
@@ -120,7 +126,7 @@ class Paths:
     state: Path = scrape_state.STATE
     tracker: Path = scrape_state.TRACKER
     last_run: Path = ROOT / "job_scraper" / "last_run.json"
-    lock: Path = ROOT / "job_scraper" / "pipeline.lock"
+    lock: Path = LOCK
     portals: Path = ROOT / ".agents" / "skills"
 
 
@@ -141,7 +147,7 @@ def validate_settings(doc) -> dict:
         raise ValueError("pipeline settings must be a JSON object")
     errors = []
     known = {"_comment", "queries", "jobage_days", "company_feeds", "portals", "limit_per_search",
-             "max_details_per_run", "fit_bands", "reading"}
+             "max_details_per_run", "fit_bands", "reading", "notion"}
     if set(doc) - known:
         errors.append(f"unknown setting(s): {sorted(set(doc) - known)}")
     queries = doc.get("queries")
@@ -212,6 +218,9 @@ def validate_settings(doc) -> dict:
         errors.append("reading.command must be a list starting with the claude command")
     elif any(word in c.lower() for c in command[1:] for word in FORBIDDEN_COMMAND_FLAGS):
         errors.append("reading.command may not change Claude Code's permissions, tools or settings")
+    notion = doc.get("notion")
+    if not isinstance(notion, dict) or not all(isinstance(notion.get(k), bool) for k in ("enabled", "include_failed")):
+        errors.append("notion.enabled and notion.include_failed must be true or false")
     if errors:
         raise ValueError("; ".join(errors))
     return doc
@@ -370,8 +379,12 @@ def _entry(hit: dict, today: date, profile, bands) -> dict:
 
 # --------------------------------------------------------------------------- the run
 
-class _Lock:
-    """An OS lock on a file, held for the whole run and freed by the OS if the run dies."""
+class RunLock:
+    """An OS lock on a file, held for the whole run and freed by the OS if the run dies.
+
+    `notion_store.py sync`, which can write decisions into seen_jobs.json, takes it too, so a
+    sync started by hand and a run never overwrite each other's changes.
+    """
 
     def __init__(self, path: Path):
         self.path = path
@@ -475,13 +488,34 @@ def _read(paths, settings, profile, added, descriptions, ask_model) -> tuple[int
     return done, errors
 
 
+def _notion(paths: Paths, settings: dict, make_store) -> dict:
+    if not settings["notion"]["enabled"]:
+        return {"enabled": False}
+    try:
+        store = make_store(paths, settings)
+        if store is None:
+            return {"enabled": True, "error": f"no Notion token: {notion_store.TOKEN_HELP}"}
+        return {"enabled": True, **store.sync()}
+    except (ValueError, notion_store.NotionError, OSError) as exc:
+        return {"enabled": True, "error": str(exc)[:300]}
+
+
+def make_notion_store(paths: Paths, settings: dict):
+    token = notion_store.find_token()
+    if not token:
+        return None
+    return notion_store.NotionStore(notion_store.NotionApi(token), state=paths.state,
+                                    sync_state=paths.state.parent / "notion_store.json",
+                                    include_failed=settings["notion"]["include_failed"])
+
+
 def run(paths: Paths, today=None, dry_run=False, run_portal=run_portal, feeds_search=company_feeds.search,
-        ask_model=ask_claude, which=shutil.which) -> dict:
+        ask_model=ask_claude, which=shutil.which, make_store=make_notion_store) -> dict:
     """One whole run. Returns the summary also written to last_run.json."""
     today = today or date.today()
     settings = load_settings(paths.settings)
     started = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    with _Lock(paths.lock):
+    with RunLock(paths.lock):
         errors: list = []
         try:
             profile = fit_score.profile_if_present(paths.fit_profile)
@@ -538,6 +572,9 @@ def run(paths: Paths, today=None, dry_run=False, run_portal=run_portal, feeds_se
             summary["verdicts"] = stored["filters"]
             summary["read"], summary["reading_errors"] = _read(paths, settings, profile, stored["added"],
                                                                descriptions, ask_model)
+        if not dry_run:
+            # After the store and readings, so the rows carry this run's scores.
+            summary["notion"] = _notion(paths, settings, make_store)
         summary["finished"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
         if not dry_run:
             _write_json(paths.last_run, summary)
