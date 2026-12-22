@@ -120,6 +120,10 @@ ALLOWED_PERMISSIONS = {
     # (`init`, from the committed example).
     "Bash(python tools/company_feeds.py:*)",
     "Bash(python3 tools/company_feeds.py:*)",
+    # Portals copied from community-portals into .agents/skills/ (fork), per
+    # /add-portal. linkedin-search ships with `enabled: false` (LinkedIn's terms).
+    "Bash(bun run .agents/skills/linkedin-search/cli/src/cli.ts:*)",
+    "Bash(bun run .agents/skills/himalayas-search/cli/src/cli.ts:*)",
 }
 
 # Rules that must stay in .claude/settings.json permissions.ask. An ask rule
