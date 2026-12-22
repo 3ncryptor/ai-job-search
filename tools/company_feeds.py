@@ -216,6 +216,9 @@ class Fetcher:
             self._verdicts[key] = self._robots(url)
         code, message = self._verdicts[key]
         if code != 0:
+            # UNCONFIRMED means robots.txt couldn't be read (a network error, say), not that it said no.
+            if message.startswith("UNCONFIRMED"):
+                raise FeedError(f"couldn't read {parts.hostname}'s robots.txt, so the board wasn't read ({message})")
             raise FeedError(f"{parts.hostname}'s robots.txt does not allow this request ({message})")
 
     def __call__(self, url: str):

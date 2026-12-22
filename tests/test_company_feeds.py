@@ -528,6 +528,13 @@ class FetcherTests(unittest.TestCase):
             fetcher("https://api.lever.co/v0/postings/x?mode=json")
         self.assertEqual(len(calls), 3)  # at 0 s, 60 s and 120 s; a fourth would start past 120 s
 
+    def test_an_unreadable_robots_txt_is_reported_as_unread_not_as_a_refusal(self):
+        fetcher = cf.Fetcher(robots=lambda url: (1, "UNCONFIRMED (curl exit 56) - do not retry, go to step 3"))
+        with self.assertRaises(cf.FeedError) as ctx:
+            fetcher("https://boards-api.greenhouse.io/v1/boards/acme/jobs")
+        self.assertIn("couldn't read boards-api.greenhouse.io's robots.txt", str(ctx.exception))
+        self.assertNotIn("does not allow", str(ctx.exception))
+
     def test_a_redirect_is_checked_against_robots_txt_too(self):
         def gate(url):
             return (1, "DISALLOWED") if "/private" in url else (0, "ALLOWED")
