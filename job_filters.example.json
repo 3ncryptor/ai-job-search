@@ -9,7 +9,9 @@
     "allow": [
       "remote"
     ],
-    "onsite_cities": []
+    "onsite_cities": [],
+    "onsite_countries": [],
+    "city_countries": {}
   },
   "timezone": {
     "home_utc_offset": null,
@@ -24,6 +26,7 @@
     "currency": "USD",
     "period": "month",
     "keep_unlisted": true,
+    "floors_by_country": {},
     "rates_to_usd": {
       "USD": 1.0,
       "EUR": 1.08,

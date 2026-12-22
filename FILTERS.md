@@ -43,12 +43,15 @@ python3 tools/job_filters.py rescreen --write
 | `region.allow_region_locked` | Let remote roles limited to other countries pass | `false` |
 | `workplace.allow` | Any of `remote`, `hybrid`, `onsite` | `["remote"]` |
 | `workplace.onsite_cities` | Cities where hybrid or on-site roles are fine anyway | `[]` |
+| `workplace.onsite_countries` | Countries where hybrid or on-site roles are fine anywhere, such as `["India"]`. A location that names only a big hiring city ("Pune", "Gurugram") counts for its country | `[]` |
+| `workplace.city_countries` | More cities a location may name without its country, such as `{"Mysuru": "India"}`, added to the built-in list of big hiring cities | `{}` |
 | `timezone.home_utc_offset` | Your UTC offset, such as `5.5` | `null` (off) |
 | `timezone.work_hours` | Your working hours, `[start, end]` | `[9, 17]` |
 | `timezone.min_overlap_hours` | Fewest shared working hours with the posting's stated time zone | `0` (off) |
 | `pay.min_amount` | Your pay floor, in `pay.currency` per `pay.period`. The top of a posting's range is compared | `null` (off) |
 | `pay.currency` | Your home currency; posted pay in any listed currency is converted to it | `USD` |
 | `pay.period` | `hour`, `day`, `week`, `month` or `year` | `month` |
+| `pay.floors_by_country` | A different floor for postings in a country, in the same currency and period, such as `{"India": 30000}`. A posting counts as in a country when its location or remote limit names it; `pay.min_amount` covers the rest. A posting naming several gets the lowest of their floors | `{}` |
 | `pay.keep_unlisted` | Let postings that list no pay pass. `false` filters them out, or holds them for review if `"pay"` is in `review_when_unknown` | `true` |
 | `pay.rates_to_usd` | Value of one unit of each currency in US dollars. Approximate; edit them to today's rates | a short table |
 | `role.types` | Any of `internship`, `freelance`, `contract`, `part_time`, `full_time` | `[]` (any) |

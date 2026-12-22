@@ -560,6 +560,8 @@ const FILTER_FORM = [
     ["region.allow_region_locked", "Keep remote roles locked to another region", "bool"],
     ["workplace.allow", "Workplace", "checks"],
     ["workplace.onsite_cities", "Cities for hybrid or on-site", "list", "Bengaluru, Pune"],
+    ["workplace.onsite_countries", "Countries for hybrid or on-site", "list", "India"],
+    ["workplace.city_countries", "More cities and their countries", "json"],
   ]],
   ["Time zone", [
     ["timezone.home_utc_offset", "Your UTC offset", "number", "5.5"],
@@ -568,6 +570,7 @@ const FILTER_FORM = [
   ]],
   ["Pay", [
     ["pay.min_amount", "Minimum pay", "number", "Blank for no minimum"],
+    ["pay.floors_by_country", "Minimum pay by country", "json"],
     ["pay.currency", "Currency", "text", "USD"],
     ["pay.period", "Per", "select"],
     ["pay.keep_unlisted", "Keep roles that list no pay", "bool"],
@@ -650,7 +653,9 @@ function readForm(form, base) {
     else if (kind === "numbers") value = node.value.split(",").map((s) => s.trim()).filter(Boolean).map(Number);
     else if (kind === "number") value = node.value.trim() === "" ? null : Number(node.value);
     else if (kind === "json") {
-      try { value = JSON.parse(node.value || "{}"); } catch (_) { throw new Error("Exchange rates must be valid JSON."); }
+      try { value = JSON.parse(node.value || "{}"); } catch (_) {
+        throw new Error(`${node.getAttribute("aria-label")} must be valid JSON.`);
+      }
     } else value = node.value.trim();
     setPath(config, path, value);
   }
