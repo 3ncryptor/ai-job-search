@@ -23,7 +23,12 @@ With `--source notion` the Leads view reads your Notion database (set it up as [
 | **Leads** | `job_scraper/seen_jobs.json` (written by `/scrape`, `/rank` and `tools/pipeline.py`), or your Notion database with `--source notion` | Browse every lead with its filter verdict, remote label, pay, skills match ([FIT_SCORE.md](FIT_SCORE.md)) and rank score. Leads are grouped by where they stand. The sidebar switches between Active, Shortlisted, Needs a look, Filtered out, Skipped and All leads, and the list can show only high or medium fits. Select a lead to see its details on the right: pay, remote label, skills match with the skills you have and the ones it asks for that you don't list, rank score, the filter notes, strengths and gaps. From there you can open the posting or its Notion row, or **Shortlist** or **Skip** the lead (Undo takes either back). |
 | **Applications** | `job_search_tracker.csv` | Read your applications, grouped by status, with details on the right. `/apply`, `/status` and `/outcome` still own this file, so it is read only here. |
 | **Drafts** | `cv/main_*`, `cover_letters/cover_*`, `drafts/emails/*` | Read each tailored CV, cover letter and email draft, grouped by company and role. A PDF shows as it will look; `.tex`, `.typ`, `.md`, `.txt` and `.eml` show as text. Mark a draft **Approve** or **Reject** to keep track of what you've checked. |
-| **Filters** | `job_filters.json` (see [FILTERS.md](FILTERS.md)) | Change any filter in a form and save. Saving checks the values, writes the file, and re-checks every stored lead, then tells you how many now pass, need a look or are filtered out. Nothing is deleted. |
+| **Filters** | `job_filters.json` (see [FILTERS.md](FILTERS.md)) | Change any filter in a form and save: countries, on-site cities and countries, pay floors (one per country too), role types, skills, posting age and the rest. Saving checks the values, writes the file, and re-checks every stored lead, then tells you how many now pass, need a look or are filtered out. Nothing is deleted. |
+| **Search** | `pipeline_settings.json` (see [PIPELINE.md](PIPELINE.md)) | What the scheduled runs look for and where: search terms, how far back, each source on or off (LinkedIn included) and its searches, the fit bands, the Claude reading and the Notion sync. Only what differs from the defaults is saved. How Claude Code is started changes only by hand in the file. |
+| **Skills** | `fit_profile.json` (see [FIT_SCORE.md](FIT_SCORE.md)) | Your skills, each with a level and your own spellings, and how much each kind of match counts. Saving scores every stored lead again. |
+| **Companies** | `job_watchlist.json` (see [COMPANY_FEEDS.md](COMPANY_FEEDS.md)) | The companies whose Greenhouse, Lever or Ashby boards the company feeds read. |
+
+Every settings page checks your changes with the same rules the tools use, and saves nothing when one is wrong; the message says what to fix. A value in the file that breaks a rule shows as it is, so you can fix it on the page. A file that isn't valid JSON is never saved over: the page says so and keeps Save off until you fix or delete it by hand. On Search, **Add a portal** takes a folder name under `.agents/skills/`; it starts switched off until you give it searches. No rule lives in the code: countries, pay floors, sources and scores are all in these files.
 
 ## Finding your way
 
@@ -34,26 +39,28 @@ Most things have a key:
 | Key | Does |
 |---|---|
 | `Ctrl K` (`⌘ K` on a Mac) | Open the command menu: jump to any view or act on the selected lead or draft |
-| `1` `2` `3` `4` | Leads, Applications, Drafts, Filters |
+| `1` `2` `3` | Leads, Applications, Drafts |
+| `4` `5` `6` `7` | Filters, Search, Skills, Companies |
 | `J` / `K` or `↓` / `↑` | Move through the list |
 | `Enter` | Open details (on a narrow window) |
 | `S` / `X` / `U` | Shortlist, skip, or undo the last decision |
 | `O` | Open the posting in a new tab |
 | `A` / `R` | Approve or reject the selected draft |
 | `/` | Search |
-| `Ctrl Enter` | Save filters |
+| `Ctrl Enter` | Save the settings page you're on |
 | `?` | Show these keys |
 | `Esc` | Close the menu or go back |
 
 ## What it changes
 
-Only three things, all files in this folder:
+Only these things, all files in this folder:
 
 - **Shortlist / Skip** sets `user_decision` (`shortlist` or `skip`) and `user_decision_date` on the lead in `seen_jobs.json`, and with `--source notion` the Decision on its Notion row. `/rank` then ranks shortlisted jobs first, even ones your filters failed, and leaves skipped jobs out (counted as `excluded_by_user`).
 - **Save filters** writes `job_filters.json` and re-applies it to stored leads.
+- **Save** on Search, Skills or Companies writes `pipeline_settings.json`, `fit_profile.json` (and scores stored leads again) or `job_watchlist.json`.
 - **Approve / Reject** writes `job_scraper/review_marks.json`. It is a note for you; nothing reads it to act.
 
-Both `seen_jobs.json` and `review_marks.json` are gitignored, and so are `job_filters.json` and `drafts/`, so none of your data lands in a public fork.
+`seen_jobs.json`, `review_marks.json`, `job_filters.json`, `pipeline_settings.json`, `fit_profile.json`, `job_watchlist.json` and `drafts/` are all gitignored, so none of your data lands in a public fork.
 
 A change to `seen_jobs.json` waits for nothing: if a scheduled run or a Notion sync is updating it at that moment, the page says so and nothing is written, so neither overwrites the other. Try again when it ends.
 

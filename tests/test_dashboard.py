@@ -21,6 +21,7 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "tools"))
 
 import dashboard  # noqa: E402
+import fit_score  # noqa: E402
 import notion_store  # noqa: E402
 import rank_state  # noqa: E402
 
@@ -327,6 +328,142 @@ class RunLockTest(Fixture):
         ws = dashboard.Workspace(self.root, make_store=lambda: self.fail("asked for Notion"))
         self.assertEqual(ws.snapshot()["source"], {"kind": "local"})
         ws.set_decision("a", "shortlist")
+
+
+class SettingsTest(Fixture):
+    """Every rule the search runs on can be changed from the page, and is checked before it is saved."""
+
+    def read(self, name):
+        return json.loads((self.root / name).read_text(encoding="utf-8"))
+
+    def test_the_page_gets_every_settings_file_with_its_defaults(self):
+        state = self.get_json("/api/state")
+        self.assertFalse(state["pipeline"]["file_exists"])
+        self.assertFalse(state["pipeline"]["config"]["portals"]["linkedin-search"]["enabled"])
+        self.assertEqual(state["fit_profile"]["config"]["weights"]["required"], 2.0)
+        self.assertEqual(state["fit_profile"]["choices"]["skills.level"], ["strong", "working", "learning"])
+        self.assertEqual(state["watchlist"]["config"]["companies"], [])
+        self.assertIn("lever", state["watchlist"]["choices"]["companies.ats"])
+
+    def test_search_settings_save_only_what_differs_from_the_defaults(self):
+        config = self.get_json("/api/state")["pipeline"]["config"]
+        config["queries"] = ["machine learning intern"]
+        config["portals"]["linkedin-search"]["enabled"] = True
+        config["notion"]["enabled"] = True
+        status, _, body, _ = self.request("POST", "/api/settings/pipeline", {"settings": config})
+        self.assertEqual(status, 200, body)
+        saved = self.read("pipeline_settings.json")
+        self.assertEqual({k: v for k, v in saved.items() if k != "_comment"}, {
+            "queries": ["machine learning intern"], "portals": {"linkedin-search": {"enabled": True}},
+            "notion": {"enabled": True}})
+        again = self.get_json("/api/state")["pipeline"]
+        self.assertTrue(again["file_exists"])
+        self.assertTrue(again["config"]["portals"]["linkedin-search"]["enabled"])
+        self.assertEqual(again["config"]["portals"]["linkedin-search"]["searches"], [{"location": "Remote"}])
+
+    def test_the_claude_command_changes_only_by_hand(self):
+        (self.root / "pipeline_settings.json").write_text(json.dumps(
+            {"reading": {"command": ["claude", "-p", "--model", "sonnet"]}}), encoding="utf-8")
+        config = self.get_json("/api/state")["pipeline"]["config"]
+        config["reading"]["command"] = ["claude", "-p", "--output-format", "json", "--verbose"]
+        config["jobage_days"] = 7
+        self.assertEqual(self.request("POST", "/api/settings/pipeline", {"settings": config})[0], 200)
+        saved = self.read("pipeline_settings.json")
+        self.assertEqual(saved["reading"]["command"], ["claude", "-p", "--model", "sonnet"])
+        self.assertEqual(saved["jobage_days"], 7)
+
+    def test_invalid_search_settings_are_refused_and_nothing_is_written(self):
+        config = self.get_json("/api/state")["pipeline"]["config"]
+        config["jobage_days"] = 400
+        config["fit_bands"] = {"high": 30, "medium": 60}
+        status, _, body, _ = self.request("POST", "/api/settings/pipeline", {"settings": config})
+        self.assertEqual(status, 400)
+        self.assertIn("jobage_days", json.loads(body)["error"])
+        self.assertIn("fit_bands", json.loads(body)["error"])
+        self.assertFalse((self.root / "pipeline_settings.json").exists())
+
+    def test_an_unreadable_settings_file_is_never_saved_over(self):
+        for name, path, body in (("pipeline", "/api/settings/pipeline", {"settings": {}}),
+                                 ("fit_profile", "/api/settings/fit-profile", {"profile": {"skills": []}}),
+                                 ("watchlist", "/api/settings/watchlist", {"companies": []}),
+                                 ("filters", "/api/filters", {"filters": {}})):
+            file = {"pipeline": "pipeline_settings.json", "fit_profile": "fit_profile.json",
+                    "watchlist": "job_watchlist.json", "filters": "job_filters.json"}[name]
+            (self.root / file).write_text("{nope", encoding="utf-8")
+            view = self.get_json("/api/state")[name]
+            self.assertTrue(view["broken"], name)
+            status, _, reply, _ = self.request("POST", path, body)
+            self.assertEqual(status, 400, name)
+            self.assertIn("by hand", json.loads(reply)["error"])
+            self.assertEqual((self.root / file).read_text(encoding="utf-8"), "{nope")
+
+    def test_a_value_the_checks_refuse_still_shows_so_it_can_be_fixed(self):
+        (self.root / "pipeline_settings.json").write_text(json.dumps(
+            {"queries": ["ml intern"], "jobage_days": 120, "portals": {"linkedin-search": {"enabled": True}}}),
+            encoding="utf-8")
+        (self.root / "job_watchlist.json").write_text(json.dumps(
+            {"companies": [{"name": "Acme", "ats": "workday", "slug": "acme"}]}), encoding="utf-8")
+        (self.root / "fit_profile.json").write_text(json.dumps(
+            {"skills": [{"name": "Python", "level": "expert"}]}), encoding="utf-8")
+        state = self.get_json("/api/state")
+        pipe = state["pipeline"]
+        self.assertIn("jobage_days", pipe["error"])
+        self.assertFalse(pipe["broken"])
+        self.assertEqual((pipe["config"]["queries"], pipe["config"]["jobage_days"]), (["ml intern"], 120))
+        self.assertTrue(pipe["config"]["portals"]["linkedin-search"]["enabled"])
+        self.assertEqual(state["watchlist"]["config"]["companies"][0]["ats"], "workday")
+        self.assertEqual(state["fit_profile"]["config"]["skills"][0]["level"], "expert")
+        pipe["config"]["jobage_days"] = 30
+        self.assertEqual(self.request("POST", "/api/settings/pipeline", {"settings": pipe["config"]})[0], 200)
+        saved = self.read("pipeline_settings.json")
+        self.assertEqual((saved["queries"], saved["jobage_days"]), (["ml intern"], 30))
+
+    def test_a_request_of_the_wrong_shape_gets_a_clear_answer(self):
+        status, _, body, _ = self.request("POST", "/api/settings/pipeline", {"settings": {"reading": "x"}})
+        self.assertEqual(status, 400, body)
+        self.assertIn("reading", json.loads(body)["error"])
+
+    def test_skills_save_with_their_levels_and_stored_leads_are_scored_again(self):
+        seen = self.seen()
+        seen["a"]["fit_skills_found"] = ["python", "sql"]
+        self.state.write_text(json.dumps({"seen": seen}), encoding="utf-8")
+        profile = {"skills": [{"name": "Python", "level": "strong", "aliases": []},
+                              {"name": "Kedro", "level": "working", "aliases": ["kedro pipelines"]}],
+                   "weights": {**fit_score.DEFAULT_WEIGHTS, "required": 3.0}}
+        status, _, body, _ = self.request("POST", "/api/settings/fit-profile", {"profile": profile})
+        self.assertEqual(status, 200, body)
+        saved = self.read("fit_profile.json")
+        self.assertEqual(saved["skills"], [{"name": "Python", "level": "strong"},
+                                           {"name": "Kedro", "level": "working", "aliases": ["kedro pipelines"]}])
+        self.assertEqual(saved["weights"], {"required": 3.0})
+        self.assertEqual(json.loads(body)["rescore"]["changed"], 1)
+        self.assertEqual(self.seen()["a"]["fit_matched"], ["python"])
+        view = self.get_json("/api/state")["fit_profile"]["config"]
+        self.assertEqual(view["skills"][1]["aliases"], ["kedro pipelines"])
+
+    def test_invalid_skills_are_refused(self):
+        for profile in ({"skills": [{"name": "Python", "level": "expert"}]},
+                        {"skills": [{"name": "Python"}, {"name": "python"}]},
+                        {"skills": [], "weights": {"required": -1}}):
+            self.assertEqual(self.request("POST", "/api/settings/fit-profile", {"profile": profile})[0], 400)
+        self.assertFalse((self.root / "fit_profile.json").exists())
+
+    def test_companies_save_after_checking_each_board(self):
+        companies = [{"name": "Acme", "ats": "greenhouse", "slug": "acme", "region": "global"},
+                     {"name": "Northwind", "ats": "lever", "slug": "northwind", "region": "eu"}]
+        status, _, body, _ = self.request("POST", "/api/settings/watchlist", {"companies": companies})
+        self.assertEqual(status, 200, body)
+        self.assertEqual(self.read("job_watchlist.json")["companies"], [
+            {"name": "Acme", "ats": "greenhouse", "slug": "acme"},
+            {"name": "Northwind", "ats": "lever", "slug": "northwind", "region": "eu"}])
+        moved = [{"name": "Northwind", "ats": "greenhouse", "slug": "northwind", "region": "eu"}]  # was Lever
+        self.assertEqual(self.request("POST", "/api/settings/watchlist", {"companies": moved})[0], 200)
+        self.assertEqual(self.read("job_watchlist.json")["companies"], [{"name": "Northwind", "ats": "greenhouse",
+                                                                         "slug": "northwind"}])
+        self.request("POST", "/api/settings/watchlist", {"companies": companies})
+        bad = [{"name": "Acme", "ats": "workday", "slug": "acme"}]
+        self.assertEqual(self.request("POST", "/api/settings/watchlist", {"companies": bad})[0], 400)
+        self.assertEqual(len(self.read("job_watchlist.json")["companies"]), 2)
 
 
 class DashboardSourceTest(unittest.TestCase):

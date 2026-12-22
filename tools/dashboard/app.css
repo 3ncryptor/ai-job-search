@@ -316,6 +316,15 @@ select.mini {
 .switch input:checked + .track { background: var(--accent); }
 .switch input:checked + .track::after { left: 14px; }
 .switch input:focus-visible + .track { outline: 2px solid var(--accent); outline-offset: 2px; }
+.rows-ed { display: flex; flex-direction: column; gap: 8px; }
+.rows-head, .rows-line { display: grid; grid-template-columns: repeat(var(--cols, 3), minmax(0, 1fr)) auto; gap: 8px; align-items: center; }
+.rows-ed[data-path="companies"] .rows-head, .rows-ed[data-path="companies"] .rows-line { --cols: 4; }
+.rows-head span { color: var(--faint); font-size: 12px; }
+.rows-line input, .rows-line select {
+  width: 100%; height: 30px; padding: 0 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg);
+}
+.rows-line input:focus, .rows-line select:focus { outline: none; border-color: var(--accent); }
+.rows-ed > .btn { align-self: flex-start; }
 .savebar { display: flex; align-items: center; justify-content: flex-end; gap: 12px; height: 52px; padding: 0 16px; border-top: 1px solid var(--line); flex: none; }
 .savebar .state { color: var(--faint); font-size: 12px; }
 .savebar .state.dirty { color: var(--warn); }
@@ -371,5 +380,7 @@ select.mini {
   .s-row { flex-direction: column; align-items: stretch; gap: 8px; }
   .s-row input[type="text"], .s-row input[type="number"], .s-row select { width: 100%; }
   .toggles { justify-content: flex-start; }
+  .rows-head { display: none; }
+  .rows-line { grid-template-columns: 1fr 1fr; padding-bottom: 8px; border-bottom: 1px solid var(--line-soft); }
 }
 .inline { display: inline-flex; align-items: center; gap: 6px; }

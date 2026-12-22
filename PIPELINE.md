@@ -29,7 +29,10 @@ The pipeline also reads your other settings files when they exist: `job_filters.
 ## Settings
 
 Your `pipeline_settings.json` only needs what you change; anything left out keeps its
-default.
+default. The dashboard's **Search** page (`DASHBOARD.md`) shows and changes every setting
+here except `reading.command`, which runs Claude Code with nobody watching and so changes
+only by hand in the file. It checks your changes the way a run does and saves only what
+differs from the defaults.
 
 | Setting | Meaning | Default |
 |---------|---------|---------|

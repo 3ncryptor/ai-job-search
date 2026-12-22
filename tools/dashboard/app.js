@@ -11,11 +11,12 @@ const layer = document.getElementById("layer");
 const toastEl = document.getElementById("toast");
 const narrow = window.matchMedia("(max-width: 760px)");
 const MOD = /Mac|iPhone|iPad/.test(navigator.platform || "") ? "⌘" : "Ctrl";
-const VIEWS = ["leads", "applications", "drafts", "filters"];
+const VIEWS = ["leads", "applications", "drafts", "filters", "search", "skills", "companies"];
+const SETTINGS_VIEWS = new Set(["filters", "search", "skills", "companies"]);
 
 const ui = {
   view: "leads", sub: "active", query: "",
-  lead: null, app: null, draft: null, last: null, fit: "any",
+  lead: null, app: null, draft: null, last: null, fit: "any", dirty: false,
   detail: false, reveal: false,
   overlay: null, pq: "", pi: 0,
 };
@@ -653,7 +654,113 @@ const FILTER_FORM = [
     ["review_when_unknown", "Hold for review when a posting doesn't say", "checks"],
   ]],
 ];
-const HINT_ONLY = new Set(["select", "bool", "checks", "json"]);
+const HINT_ONLY = new Set(["select", "bool", "checks", "json", "rows"]);
+
+// pipeline_settings.json (PIPELINE.md). Portals are listed from the settings themselves.
+function searchForm(config) {
+  const portals = Object.keys(config.portals || {}).map((name) => {
+    const linkedin = name === "linkedin-search";
+    return [`portals.${name}.enabled`, `Run ${name}`, "bool",
+      linkedin ? "LinkedIn's terms forbid automated access; keep it low-volume and personal" : null];
+  });
+  const searches = Object.keys(config.portals || {}).map((name) =>
+    [`portals.${name}.searches`, `${name} searches`, "json", "A list with one object per search; each key is one of the portal's own options", null, []]);
+  return [
+    ["What to look for", [
+      ["queries", "Search terms", "list", "intern, machine learning"],
+      ["jobage_days", "Postings from the last how many days", "number"],
+      ["limit_per_search", "Results kept per portal search", "number"],
+      ["max_details_per_run", "Detail pages a run may open", "number"],
+    ]],
+    ["Sources", [["company_feeds.enabled", "Read the boards on your company watchlist", "bool"], ...portals, ...searches,
+      ["_new_portal", "Add a portal", "text", "Its folder name under .agents/skills"]]],
+    ["Fit", [
+      ["fit_bands.high", "High fit from this skills match", "number", "70"],
+      ["fit_bands.medium", "Medium fit from this skills match", "number", "40"],
+    ]],
+    ["Claude reading each new posting", [
+      ["reading.enabled", "Let Claude Code read new postings for their skills", "bool", "Uses your Claude sign-in, no API key"],
+      ["reading.min_fit_score", "Only postings with a skills match of at least", "number"],
+      ["reading.max_per_run", "Readings per run", "number"],
+      ["reading.timeout_seconds", "Seconds one reading may take", "number"],
+    ]],
+    ["Notion", [
+      ["notion.enabled", "Sync to your Notion database after each run", "bool", "Needs NOTION_TOKEN and setup (NOTION_STORE.md)"],
+      ["notion.include_failed", "Also sync postings your filters failed", "bool"],
+    ]],
+  ];
+}
+
+const SKILLS_FORM = [
+  ["Your skills", [
+    ["skills", "Skills", "rows", "Aliases are your own spellings, separated by commas", [
+      ["name", "Skill", "text"], ["level", "Level", "select", "skills.level", "working"], ["aliases", "Aliases", "list"]]],
+  ]],
+  ["How matches count", [
+    ["weights.strong", "A skill you're strong in", "number"],
+    ["weights.working", "A skill you work with", "number"],
+    ["weights.learning", "A skill you're learning", "number"],
+    ["weights.required", "A skill the posting requires", "number"],
+    ["weights.nice_to_have", "A skill that's nice to have", "number"],
+  ]],
+];
+
+const COMPANIES_FORM = [
+  ["Companies to watch", [
+    ["companies", "Companies", "rows", "The board name is the slug in the company's careers link; region matters only on Lever", [
+      ["name", "Company", "text"], ["ats", "Board", "select", "companies.ats"], ["slug", "Board name", "text"],
+      ["region", "Region", "select", "companies.region"]]],
+  ]],
+];
+
+// Each settings page: where its data sits in the snapshot, how it saves, and what it says.
+const SETTINGS = {
+  filters: {
+    title: "Filters", file: "job_filters.json", key: "filters", form: () => FILTER_FORM,
+    lead: (v) => (v.file_exists ? "Your job_filters.json. Saving re-checks every stored lead. Nothing is deleted."
+      : "No job_filters.json yet, so these are the neutral defaults. Saving creates the file."),
+    save: async (config) => {
+      const c = (await api("/api/filters", { filters: config })).rescreen || {};
+      return c.pass === undefined ? "Filters saved." : `Filters saved. ${c.pass} pass, ${c.review} need a look, ${c.fail} filtered out.`;
+    },
+  },
+  search: {
+    title: "Search", file: "pipeline_settings.json", key: "pipeline", form: searchForm,
+    lead: (v) => (v.file_exists ? "Your pipeline_settings.json, which every scheduled run reads. Only what differs from the defaults is saved."
+      : "No pipeline_settings.json yet, so these are the defaults. Saving creates the file."),
+    note: (v) => `Claude Code is started with: ${((v.config.reading || {}).command || []).join(" ")}. That changes only by hand in the file.`,
+    save: async (config) => {
+      const added = String(config._new_portal || "").trim();
+      delete config._new_portal;
+      if (added && !(config.portals || {})[added]) config.portals = { ...config.portals, [added]: { enabled: false } };
+      // A portal that is off and has no searches yet stays without them, as the file allows.
+      for (const cfg of Object.values(config.portals || {})) {
+        if (cfg && !cfg.enabled && Array.isArray(cfg.searches) && !cfg.searches.length) delete cfg.searches;
+      }
+      await api("/api/settings/pipeline", { settings: config });
+      return added ? `Search settings saved with ${added} added, switched off until you add its searches.`
+        : "Search settings saved. The next run uses them.";
+    },
+  },
+  skills: {
+    title: "Skills", file: "fit_profile.json", key: "fit_profile", form: () => SKILLS_FORM,
+    lead: (v) => (v.file_exists ? "Your fit_profile.json. Saving scores every stored lead again."
+      : "No fit_profile.json yet. Add your skills and save to start scoring leads."),
+    save: async (config) => {
+      const c = (await api("/api/settings/fit-profile", { profile: config })).rescore || {};
+      return c.changed === undefined ? "Skills saved." : `Skills saved. ${c.changed} lead${c.changed === 1 ? "" : "s"} scored again.`;
+    },
+  },
+  companies: {
+    title: "Companies", file: "job_watchlist.json", key: "watchlist", form: () => COMPANIES_FORM,
+    lead: (v) => (v.file_exists ? "Your job_watchlist.json: the Greenhouse, Lever and Ashby boards the company feeds read."
+      : "No job_watchlist.json yet. Add the companies whose job boards you want read."),
+    save: async (config) => {
+      const n = (await api("/api/settings/watchlist", { companies: config.companies })).companies;
+      return `Watchlist saved with ${n} compan${n === 1 ? "y" : "ies"}.`;
+    },
+  },
+};
 
 function getPath(obj, path) {
   return path.split(".").reduce((o, k) => (o == null ? undefined : o[k]), obj);
@@ -666,7 +773,8 @@ function setPath(obj, path, value) {
   o[keys[keys.length - 1]] = value;
 }
 
-function control(path, label, kind, hint, value, choices, markDirty) {
+// extra: the columns of a "rows" field, or the empty value of a "json" field ({} unless given).
+function control(path, label, kind, hint, value, choices, markDirty, extra) {
   const id = "f-" + path.replace(/\./g, "-");
   if (kind === "bool") {
     return el("label", { class: "switch" },
@@ -689,16 +797,65 @@ function control(path, label, kind, hint, value, choices, markDirty) {
       }, cap(c))));
   }
   if (kind === "json") {
-    const t = el("textarea", { id, "data-path": path, "data-kind": kind, spellcheck: "false", "aria-label": label });
-    t.value = JSON.stringify(value || {}, null, 2);
+    const blank = extra === undefined || extra === null ? {} : extra;
+    const t = el("textarea", { id, "data-path": path, "data-kind": kind, "data-empty": JSON.stringify(blank), spellcheck: "false", "aria-label": label });
+    t.value = JSON.stringify(value == null ? blank : value, null, 2);
     return t;
   }
+  if (kind === "rows") return rowsEditor(path, label, extra, value || [], choices, markDirty);
   let text = value;
   if (kind === "list" || kind === "numbers") text = (value || []).join(", ");
   return el("input", {
     type: kind === "number" ? "number" : "text", step: kind === "number" ? "any" : null, id,
     "data-path": path, "data-kind": kind, placeholder: hint || null, "aria-label": label,
     value: text == null ? "" : String(text),
+  });
+}
+
+// A list of objects edited as rows. Columns are [field, label, "text" | "list" | "select", choicesKey, default].
+function rowsEditor(path, label, columns, items, choices, markDirty) {
+  const body = el("div", { class: "rows-body" });
+  const addRow = (item) => {
+    const line = el("div", { class: "rows-line", role: "group", "aria-label": label },
+      columns.map(([field, colLabel, type, key, fallback]) => {
+        const value = item[field] ?? fallback;
+        if (type === "select") {
+          return el("select", { "data-field": field, "data-type": type, "aria-label": colLabel },
+            (choices[key] || []).map((c) => el("option", { value: c, selected: c === value ? true : null, text: cap(c) })));
+        }
+        return el("input", {
+          type: "text", "data-field": field, "data-type": type, "aria-label": colLabel, placeholder: colLabel,
+          value: type === "list" ? (value || []).join(", ") : value == null ? "" : String(value),
+        });
+      }),
+      el("button", {
+        type: "button", class: "btn ghost", "aria-label": `Remove this ${singular(label)}`,
+        onclick: () => { line.remove(); markDirty(); },
+      }, "Remove"));
+    body.append(line);
+  };
+  items.forEach(addRow);
+  return el("div", { class: "rows-ed", id: "f-" + path.replace(/\./g, "-"), "data-path": path, "data-kind": "rows" },
+    el("div", { class: "rows-head", "aria-hidden": "true" }, columns.map(([, colLabel]) => el("span", { text: colLabel })), el("span")),
+    body,
+    el("button", { type: "button", class: "btn", onclick: () => { addRow({}); markDirty(); } }, `Add ${singular(label)}`));
+}
+
+function singular(label) {
+  return label.toLowerCase().replace(/ies$/, "y").replace(/s$/, "");
+}
+
+function readRows(node) {
+  // A row with nothing typed in it is left out; a choice in a list alone doesn't count as typing.
+  const lines = [...node.querySelectorAll(".rows-line")]
+    .filter((line) => [...line.querySelectorAll("input[data-field]")].some((input) => input.value.trim()));
+  return lines.map((line) => {
+    const item = {};
+    for (const input of line.querySelectorAll("[data-field]")) {
+      const raw = input.value.trim();
+      item[input.dataset.field] = input.dataset.type === "list" ? raw.split(",").map((t) => t.trim()).filter(Boolean) : raw;
+    }
+    return item;
   });
 }
 
@@ -711,11 +868,12 @@ function readForm(form, base) {
     let value;
     if (kind === "bool") value = node.checked;
     else if (kind === "checks") value = [...node.querySelectorAll('[aria-pressed="true"]')].map((b) => b.dataset.value);
+    else if (kind === "rows") value = readRows(node);
     else if (kind === "list") value = node.value.split(",").map((s) => s.trim()).filter(Boolean);
     else if (kind === "numbers") value = node.value.split(",").map((s) => s.trim()).filter(Boolean).map(Number);
     else if (kind === "number") value = node.value.trim() === "" ? null : Number(node.value);
     else if (kind === "json") {
-      try { value = JSON.parse(node.value || "{}"); } catch (_) {
+      try { value = JSON.parse(node.value.trim() || node.dataset.empty || "{}"); } catch (_) {
         throw new Error(`${node.getAttribute("aria-label")} must be valid JSON.`);
       }
     } else value = node.value.trim();
@@ -724,23 +882,27 @@ function readForm(form, base) {
   return config;
 }
 
-function renderFilters() {
-  const view = data.filters;
-  const state = el("span", { class: "state", role: "status", text: view.file_exists ? "All changes saved" : "Using neutral defaults" });
-  const markDirty = () => { state.className = "state dirty"; state.textContent = "Unsaved changes"; };
-  const save = el("button", { type: "submit", class: "btn primary", form: "filters-form" }, "Save changes", kbd(`${MOD} ↵`));
-  const form = el("form", { id: "filters-form", class: "settings", novalidate: true, oninput: markDirty, onchange: markDirty },
-    el("h1", { text: "Filters" }),
-    el("p", { class: "lead", text: view.file_exists
-      ? "Your job_filters.json. Saving re-checks every stored lead. Nothing is deleted."
-      : "No job_filters.json yet, so these are the neutral defaults. Saving creates the file." }),
-    view.error ? el("p", { class: "error", text: `Your filters file has a problem: ${view.error}` }) : null,
-    FILTER_FORM.map(([title, fields]) => el("section", { class: "s-sec" }, el("h2", { text: title }),
-      el("div", { class: "card" }, fields.map(([path, label, kind, hint]) =>
-        el("div", { class: kind === "json" ? "s-row stack" : "s-row" },
+function renderSettings(name) {
+  const page = SETTINGS[name];
+  const view = data[page.key];
+  const state = el("span", { class: "state", role: "status", text: view.file_exists ? "All changes saved" : "Using the defaults" });
+  const markDirty = () => { ui.dirty = true; state.className = "state dirty"; state.textContent = "Unsaved changes"; };
+  const save = el("button", { type: "submit", class: "btn primary", form: "settings-form", disabled: view.broken ? true : null },
+    "Save changes", kbd(`${MOD} ↵`));
+  const choices = view.choices || {};
+  const form = el("form", { id: "settings-form", class: "settings", novalidate: true, oninput: markDirty, onchange: markDirty },
+    el("h1", { text: page.title }),
+    el("p", { class: "lead", text: page.lead(view) }),
+    view.error ? el("p", { class: "error", text: view.broken
+      ? `Your ${page.file} can't be read, so saving is off until you fix or delete it by hand: ${view.error}`
+      : `Your ${page.file} has a problem to fix here before it can be saved: ${view.error}` }) : null,
+    page.note ? el("p", { class: "muted", text: page.note(view) }) : null,
+    page.form(view.config).map(([title, fields]) => el("section", { class: "s-sec" }, el("h2", { text: title }),
+      el("div", { class: "card" }, fields.map(([path, label, kind, hint, columns, empty]) =>
+        el("div", { class: kind === "json" || kind === "rows" ? "s-row stack" : "s-row" },
           el("div", {}, el("label", { class: "s-label", for: kind === "checks" ? null : "f-" + path.replace(/\./g, "-"), text: label }),
             HINT_ONLY.has(kind) && hint ? el("div", { class: "s-hint", text: hint }) : null),
-          control(path, label, kind, hint, getPath(view.config, path), view.choices, markDirty)))))));
+          control(path, label, kind, hint, getPath(view.config, path), choices, markDirty, kind === "rows" ? columns : empty)))))));
   form.addEventListener("keydown", (e) => {
     if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); form.requestSubmit(); }
   });
@@ -750,11 +912,10 @@ function renderFilters() {
     state.textContent = "Saving…";
     save.disabled = true;
     try {
-      const result = await api("/api/filters", { filters: readForm(form, view.config) });
-      const c = result.rescreen || {};
+      const message = await page.save(readForm(form, view.config));
+      ui.dirty = false;
       data = await api("/api/state");
-      toast(c.pass === undefined ? "Filters saved."
-        : `Filters saved. ${c.pass} pass, ${c.review} need a look, ${c.fail} filtered out.`);
+      toast(message);
       render();
     } catch (err) {
       state.className = "state bad";
@@ -763,7 +924,7 @@ function renderFilters() {
     }
   });
   return [
-    topbar(["Filters"], el("span", { class: "top-note", text: "job_filters.json" })),
+    topbar(["Settings", page.title], el("span", { class: "top-note", text: page.file })),
     el("div", { class: "body settings-body" },
       el("div", { class: "scroll", id: "pane" }, form),
       el("div", { class: "savebar" }, state, save)),
@@ -775,7 +936,12 @@ const NAV = [
   ["leads", "Leads", "leads", "1"],
   ["applications", "Applications", "apps", "2"],
   ["drafts", "Drafts", "drafts", "3"],
+];
+const SETTINGS_NAV = [
   ["filters", "Filters", "filters", "4"],
+  ["search", "Search", "search", "5"],
+  ["skills", "Skills", "filters", "6"],
+  ["companies", "Companies", "apps", "7"],
 ];
 
 function renderSide() {
@@ -793,7 +959,11 @@ function renderSide() {
       LEAD_VIEWS.map(([key, label, kind, buckets]) => el("a", {
         class: "nav-item sub", href: `#leads/${key}`,
         "aria-current": ui.view === "leads" && ui.sub === key ? "page" : null,
-      }, st(kind, label), el("span", { text: label }), el("span", { class: "count", text: String(leadCount(buckets)) })))),
+      }, st(kind, label), el("span", { text: label }), el("span", { class: "count", text: String(leadCount(buckets)) }))),
+      el("div", { class: "nav-label", text: "Settings" }),
+      SETTINGS_NAV.map(([view, label, ic]) => el("a", {
+        class: "nav-item", href: "#" + view, "aria-current": ui.view === view ? "page" : null,
+      }, icon(ic), el("span", { text: label })))),
     el("div", { class: "side-foot" },
       sourceNote(),
       el("button", { type: "button", class: "linkish", onclick: openHelp }, "Keyboard shortcuts", kbd("?"))));
@@ -811,7 +981,7 @@ function sourceNote() {
 // ---------- command menu and help ----------
 function commands() {
   const list = [];
-  for (const [view, label, , key] of NAV) {
+  for (const [view, label, , key] of [...NAV, ...SETTINGS_NAV]) {
     list.push({ group: "Go to", label, key, run: () => { location.hash = view; } });
   }
   for (const [key, label] of LEAD_VIEWS) {
@@ -899,14 +1069,15 @@ function openHelp() {
   ui.overlay = "help";
   const keys = [
     ["Open the command menu", [MOD, "K"]],
-    ["Go to Leads, Applications, Drafts, Filters", ["1", "2", "3", "4"]],
+    ["Go to Leads, Applications, Drafts", ["1", "2", "3"]],
+    ["Go to Filters, Search, Skills, Companies", ["4", "5", "6", "7"]],
     ["Move through the list", ["J", "K"]],
     ["Open details", ["↵"]],
     ["Shortlist, skip or undo a lead", ["S", "X", "U"]],
     ["Open the posting", ["O"]],
     ["Approve or reject a draft", ["A", "R"]],
     ["Search", ["/"]],
-    ["Save filters", [MOD, "↵"]],
+    ["Save settings", [MOD, "↵"]],
     ["Close or go back", ["Esc"]],
   ];
   const box = el("div", { class: "help", role: "dialog", "aria-modal": "true", "aria-label": "Keyboard shortcuts", tabindex: "-1" },
@@ -944,7 +1115,7 @@ document.addEventListener("keydown", (e) => {
   if (t && t.closest && t.closest("input, textarea, select, [contenteditable]")) return;
   const onPage = t === document.body || t === document.documentElement || (t.classList && t.classList.contains("row"));
   const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
-  const go = { 1: "leads", 2: "applications", 3: "drafts", 4: "filters" }[key];
+  const go = { 1: "leads", 2: "applications", 3: "drafts", 4: "filters", 5: "search", 6: "skills", 7: "companies" }[key];
   if (go) { location.hash = go; return; }
   if (key === "?") { e.preventDefault(); openHelp(); return; }
   if (key === "/") {
@@ -956,7 +1127,7 @@ document.addEventListener("keydown", (e) => {
     if (ui.detail) { ui.detail = false; render(); }
     return;
   }
-  if (ui.view === "filters") return;
+  if (SETTINGS_VIEWS.has(ui.view)) return;
   if (key === "j" || key === "ArrowDown" || key === "k" || key === "ArrowUp") {
     e.preventDefault();
     move(key === "j" || key === "ArrowDown" ? 1 : -1);
@@ -989,8 +1160,8 @@ function render() {
   const here = `${ui.view}/${ui.sub}`;
   const sameView = main.dataset.view === here;
 
-  const views = { leads: renderLeads, applications: renderApplications, drafts: renderDrafts, filters: renderFilters };
-  main.replaceChildren(...views[ui.view]());
+  const views = { leads: renderLeads, applications: renderApplications, drafts: renderDrafts };
+  main.replaceChildren(...(SETTINGS_VIEWS.has(ui.view) ? renderSettings(ui.view) : views[ui.view]()));
   main.dataset.view = here;
 
   const pane = document.getElementById("pane");
@@ -1009,9 +1180,18 @@ function render() {
   }
 }
 
+let routed = "";
 function route() {
   const [view, sub] = location.hash.replace(/^#/, "").split("/");
   const next = VIEWS.includes(view) ? view : "leads";
+  if (ui.dirty && next !== ui.view) {
+    if (!window.confirm("Leave without saving your changes?")) {
+      history.replaceState(null, "", routed || "#" + ui.view);
+      return;
+    }
+    ui.dirty = false;
+  }
+  routed = location.hash;
   if (next !== ui.view) ui.query = "";
   ui.view = next;
   if (next === "leads" && LEAD_VIEWS.some((v) => v[0] === sub)) ui.sub = sub;
@@ -1021,6 +1201,7 @@ function route() {
 }
 
 window.addEventListener("hashchange", route);
-window.addEventListener("focus", () => { if (ui.view !== "filters" && !ui.overlay) load(); });
+window.addEventListener("beforeunload", (e) => { if (ui.dirty) e.preventDefault(); });
+window.addEventListener("focus", () => { if (!SETTINGS_VIEWS.has(ui.view) && !ui.overlay) load(); });
 route();
 load();
