@@ -23,7 +23,9 @@
       "Bash(python tools/html_report.py:*)",
       "Bash(python3 tools/html_report.py:*)",
       "Bash(python tools/story_stats.py:*)",
-      "Bash(python3 tools/story_stats.py:*)"
+      "Bash(python3 tools/story_stats.py:*)",
+      "Bash(python tools/company_feeds.py:*)",
+      "Bash(python3 tools/company_feeds.py:*)"
     ],
     "ask": [
       "Edit(.claude/settings.json)",

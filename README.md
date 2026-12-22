@@ -264,6 +264,10 @@ If you prefer editing files directly instead of using `/setup`:
 
 `/scrape` labels every new posting against filters you set yourself in `job_filters.json`: hiring region (worldwide, your countries, or region-locked), time-zone overlap, minimum pay in any currency converted to your home currency (with an option to keep roles that list no pay), role type and duration, YC backing or funding stage, skills match, posting age and how to apply. Run `python3 tools/job_filters.py init` to start from the example file, change a value for one run with `/scrape --filter pay.min_amount=50000`, and re-apply changed filters to stored jobs with `python3 tools/job_filters.py rescreen --write`. `job_filters.json` is gitignored, so your numbers stay out of a public fork. All settings are in [FILTERS.md](FILTERS.md).
 
+### Company feeds
+
+List the companies you want to watch in `job_watchlist.json` (`python3 tools/company_feeds.py init` creates it, gitignored) and `/scrape` also reads their own Greenhouse, Lever and Ashby job boards through each board's public API, with the posting date, remote or on-site, employment type and pay range the board states. Setup and flags are in [COMPANY_FEEDS.md](COMPANY_FEEDS.md).
+
 ### The dashboard
 
 `python3 tools/dashboard.py --open` starts a small local page at http://127.0.0.1:8765 where you can browse what `/scrape` found with your filters' verdicts, shortlist or skip leads (`/rank` puts shortlisted jobs first and leaves skipped ones out), read your applications, preview tailored CVs, cover letters and email drafts side by side and mark each approved or rejected, and change your filters. It needs nothing installed beyond Python, listens on your own computer only, and never sends email or submits an application: every button only changes a file in this folder. Details in [DASHBOARD.md](DASHBOARD.md).

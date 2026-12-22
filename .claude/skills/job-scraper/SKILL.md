@@ -5,7 +5,7 @@ description: >
   in .agents/skills/ (copied from community-portals or built with /add-portal), with
   WebSearch as the fallback. Deduplicates across runs. Triggers on: job scrape, find jobs, search jobs, new jobs, job search,
   scrape jobs, /scrape
-allowed-tools: Read, Write, Edit, Glob, Grep, Bash(bun --version), Bash(python tools/job_key.py:*), Bash(python3 tools/job_key.py:*), Bash(python tools/scrape_state.py:*), Bash(python3 tools/scrape_state.py:*), WebFetch, WebSearch, Agent, AskUserQuestion
+allowed-tools: Read, Write, Edit, Glob, Grep, Bash(bun --version), Bash(python tools/job_key.py:*), Bash(python3 tools/job_key.py:*), Bash(python tools/scrape_state.py:*), Bash(python3 tools/scrape_state.py:*), Bash(python tools/company_feeds.py:*), Bash(python3 tools/company_feeds.py:*), WebFetch, WebSearch, Agent, AskUserQuestion
 ---
 
 # Job Scraper
@@ -84,6 +84,14 @@ Run all portal CLI calls in parallel where possible using the Agent tool. Collec
 
 If a CLI tool exits with a non-zero code, log the error message and continue — do not abort the whole search.
 
+**Company feeds.** If `job_watchlist.json` exists at the repo root, also read the job boards of the companies on it - their own Greenhouse, Lever and Ashby postings, through each board's public API. Run it once with every plain term as its own `--query`, so each board is read once per run:
+
+```bash
+python3 tools/company_feeds.py search --query "<plain term>" --query "<plain term>" --jobage 14
+```
+
+Its output follows the portal contract, so its results join the same pool, tagged with portal `company-feeds` and source `cli`. A posting matches when every word of any one term appears in its title or team as a whole word, and its `matched_terms` lists those terms; quotes are not needed. Postings with no date are kept, since the boards do not always give one. `meta.skipped` lists boards that could not be read (a wrong slug, a robots.txt refusal, an outage); report each in Step 5 as a `health:` line for `company-feeds` and carry on with the rest. Its `detail <id>` (the result's `id`) adds the pay range Greenhouse gives only per posting. Each result also carries `workplace_type`, `employment_type` and `salary` taken from the board's own fields: pass them to Step 4 as they are. A result with a `posting_guard` field had content hidden from its reader; the field holds the gate's verdict, and the description is already the visible text only. Setup is in `COMPANY_FEEDS.md`.
+
 #### 1c. WebSearch fallback
 
 Use `WebSearch` for:
@@ -156,7 +164,7 @@ For each new job, do a rapid fit check (NOT the full evaluation from `04-job-eva
 - **Medium match**: Role is adjacent to your experience
 - **Low match**: Role requires significant skills you lack
 
-**Employment type:** while reading the posting for this check, note how it says the engagement is structured and record it as `employment_type` in Step 4 - one of `full_time`, `part_time`, `contract`, `freelance`, or `null`. Take it only from what the posting itself states, in its text or in the portal's `detail` output from Step 2 ("permanent", "6-month contract", "freelance", "part-time"); a posting that says nothing, or says something ambiguous, is `null`. Never infer it from the title, the company or the portal.
+**Employment type:** while reading the posting for this check, note how it says the engagement is structured and record it as `employment_type` in Step 4 - one of `internship`, `full_time`, `part_time`, `contract`, `freelance`, or `null`. Take it only from what the posting itself states, in its text or in the portal's `detail` output from Step 2 ("permanent", "6-month contract", "freelance", "part-time"); a posting that says nothing, or says something ambiguous, is `null`. Never infer it from the title, the company or the portal.
 
 **Language override:** before assigning a match level, check the posting against `04-job-evaluation.md`'s Language Gate (a required language you haven't declared at all in your CLAUDE.md Languages table). A required language that's entirely undeclared overrides skill fit: mark it **Low** regardless of how well the skills align, and name it in the highlight bullets so it isn't buried under an otherwise-good-looking match. A **declared** language at a requirement that reads higher than your declared level is *not* an override — score fit normally, but add a red-flag bullet under that job's highlights (Step 5) quoting the posting's requirement next to your declared level, so the gap is visible without being auto-downgraded.
 
@@ -181,7 +189,7 @@ It prints one line: the canonical key for that posting. The key must be a pure f
       "first_seen": "YYYY-MM-DD",
       "posted_date": "YYYY-MM-DD" | null,
       "deadline": "YYYY-MM-DD" | null,
-      "employment_type": "full_time" | "part_time" | "contract" | "freelance" | null,
+      "employment_type": "internship" | "full_time" | "part_time" | "contract" | "freelance" | null,
       "fit": "high/medium/low",
       "status": "new/skipped/ranked/expired/unreachable",
       "portal": "<source portal skill, its folder name under .agents/skills/>",
