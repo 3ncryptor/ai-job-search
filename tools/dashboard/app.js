@@ -15,7 +15,7 @@ const VIEWS = ["leads", "applications", "drafts", "filters"];
 
 const ui = {
   view: "leads", sub: "active", query: "",
-  lead: null, app: null, draft: null, last: null,
+  lead: null, app: null, draft: null, last: null, fit: "any",
   detail: false, reveal: false,
   overlay: null, pq: "", pi: 0,
 };
@@ -88,6 +88,17 @@ function postingButton(url) {
     "Open posting", el("span", { class: "ext", "aria-hidden": "true", text: "↗" })) : null;
 }
 
+// A link to the lead's row in Notion; only an https link on notion.so or a notion.site page.
+function notionButton(url) {
+  let href = null;
+  try {
+    const u = new URL(String(url || ""));
+    if (u.protocol === "https:" && (["notion.so", "www.notion.so"].includes(u.hostname) || u.hostname.endsWith(".notion.site"))) href = u.href;
+  } catch (_) { /* no link */ }
+  return href ? el("a", { class: "btn ghost", href, target: "_blank", rel: "noopener noreferrer" },
+    "Open in Notion", el("span", { class: "ext", "aria-hidden": "true", text: "↗" })) : null;
+}
+
 function empty(kind, title, text) {
   return el("div", { class: "empty" }, st(kind, title), el("p", { class: "empty-title", text: title }),
     text ? el("p", { class: "empty-text", text }) : null);
@@ -103,7 +114,8 @@ function toast(message, bad) {
 }
 
 async function api(path, body) {
-  const opts = body === undefined ? {} : {
+  // The token rides on every request; the server needs it for writes and for a fresh read of Notion.
+  const opts = body === undefined ? { headers: { "X-Dashboard-Token": TOKEN } } : {
     method: "POST",
     headers: { "Content-Type": "application/json", "X-Dashboard-Token": TOKEN },
     body: JSON.stringify(body),
@@ -114,9 +126,9 @@ async function api(path, body) {
   return json;
 }
 
-async function load() {
+async function load(fresh) {
   try {
-    data = await api("/api/state");
+    data = await api(fresh ? "/api/state?fresh=1" : "/api/state");
   } catch (err) {
     main.replaceChildren(empty("fail", "Couldn't read your files", err.message));
     return;
@@ -223,6 +235,12 @@ const REMOTE = {
   unknown: ["Location unclear", "warn"],
 };
 const PER = { hour: "/hr", day: "/day", week: "/wk", month: "/mo", year: "/yr" };
+// [value, label, the quick-fit bands it keeps]; the bands come from your fit_bands setting.
+const FIT_FILTERS = [
+  ["any", "Any fit", null],
+  ["medium", "Medium or high fit", ["high", "medium"]],
+  ["high", "High fit", ["high"]],
+];
 
 function leadBucket(lead) {
   if (lead.user_decision === "skip") return "skip";
@@ -246,13 +264,16 @@ function sortLeads(list) {
   return list.slice().sort((a, b) =>
     order[leadBucket(a)] - order[leadBucket(b)] ||
     (Number(b.rank_score) || 0) - (Number(a.rank_score) || 0) ||
+    (Number(b.fit_score) || 0) - (Number(a.fit_score) || 0) ||
     String(b.first_seen || "").localeCompare(String(a.first_seen || "")));
 }
 
 function visibleLeads() {
   const buckets = leadView(ui.sub)[3];
+  const bands = (FIT_FILTERS.find((f) => f[0] === ui.fit) || FIT_FILTERS[0])[2];
   return sortLeads(data.leads.filter((l) => buckets.includes(leadBucket(l)) &&
-    matchesQuery(`${l.title} ${l.company} ${l.location} ${l.role_type || ""}`)));
+    (!bands || bands.includes(l.fit)) &&
+    matchesQuery(`${l.title} ${l.company} ${l.location} ${l.role_type || ""} ${(l.fit_matched || []).join(" ")}`)));
 }
 
 function currentLead() {
@@ -274,9 +295,28 @@ function payShort(pay) {
   return `${pay.currency || ""} ${range}${PER[pay.period] || ""}`.trim();
 }
 
+function leadPay(l, short) {
+  return (short ? payShort(l.pay) : payText(l.pay)) || (typeof l.salary === "string" && l.salary.trim()) || null;
+}
+
+// The skills match from tools/fit_score.py, 0 to 100, as a small meter, coloured by the lead's
+// quick-fit band (high, medium or low), which your fit_bands setting decides.
+function fitMeter(score, band, withNumber) {
+  if (typeof score !== "number") {
+    return withNumber ? el("span", { class: "faint", text: "No score yet" }) : el("span", { class: "fit", "aria-hidden": "true" });
+  }
+  const n = Math.max(0, Math.min(100, Math.round(score)));
+  const label = `Skills match ${n} of 100`;
+  const fill = el("i");
+  fill.style.width = `${n}%`;
+  const tone = { high: "hi", medium: "mid", low: "lo" }[band] || "";
+  return el("span", { class: `fit ${tone}`.trim(), role: "img", "aria-label": label, title: label },
+    el("span", { class: "fit-bar", "aria-hidden": "true" }, fill), el("span", { class: "fit-n", "aria-hidden": "true", text: String(n) }));
+}
+
 function prio(score) {
   const n = score == null ? "none" : score >= 75 ? 3 : score >= 60 ? 2 : score >= 45 ? 1 : 0;
-  const label = score == null ? "Not ranked yet" : `Fit score ${score}`;
+  const label = score == null ? "Not ranked yet" : `Rank score ${score}`;
   return el("span", { class: `prio p${n}`, role: "img", "aria-label": label, title: label }, el("i"), el("i"), el("i"));
 }
 
@@ -287,10 +327,15 @@ function remotePill(label, cls) {
 
 async function decide(lead, decision) {
   if (!lead) return;
+  if (lead.only_in_notion) {
+    toast("This row is only in Notion, so set its Decision there.");
+    return;
+  }
   const before = visibleLeads();
   const index = before.findIndex((l) => l.key === lead.key);
+  let result;
   try {
-    await api("/api/leads/decision", { key: lead.key, decision });
+    result = await api("/api/leads/decision", { key: lead.key, decision });
   } catch (err) {
     toast(err.message, true);
     return;
@@ -304,8 +349,14 @@ async function decide(lead, decision) {
   }
   ui.reveal = true;
   const name = lead.company || lead.title || "Lead";
-  toast(decision === "shortlist" ? `Shortlisted ${name}. Press U to undo.`
-    : decision === "skip" ? `Skipped ${name}. Press U to undo.` : `Moved ${name} back to its filter result.`);
+  if (result.notion_error) {
+    toast(`Saved on this computer. Notion didn't take it (${result.notion_error}); the next sync sends it.`, true);
+  } else if (result.notion_pending) {
+    toast(`Saved on this computer. ${name} isn't in Notion yet; the next sync adds it with your decision.`);
+  } else {
+    toast(decision === "shortlist" ? `Shortlisted ${name}. Press U to undo.`
+      : decision === "skip" ? `Skipped ${name}. Press U to undo.` : `Moved ${name} back to its filter result.`);
+  }
   render();
 }
 
@@ -318,10 +369,11 @@ function undoLead() {
 function leadRow(l) {
   const g = GROUP_INFO[leadBucket(l)];
   const role = l.role_type || l.employment_type;
-  const pay = payShort(l.pay);
+  const pay = leadPay(l, true);
   return row(ui.lead === l.key, () => { ui.lead = l.key; if (narrow.matches) ui.detail = true; render(); },
     prio(l.rank_score),
     st(g.kind, g.label),
+    fitMeter(l.fit_score, l.fit),
     el("span", { class: "r-title", text: l.title || "Untitled role" }),
     el("span", { class: "r-sub", text: l.company || "" }),
     el("span", { class: "r-fill" }),
@@ -340,22 +392,28 @@ function leadDetail(l) {
     el("div", { class: "d-top" }, backButton("Leads"), el("span", { text: l.company || "" })),
     el("h2", { class: "d-title", text: l.title || "Untitled role" }),
     el("div", { class: "d-actions" },
-      l.user_decision
+      l.only_in_notion ? null : l.user_decision
         ? btn("Undo", "U", () => decide(l, null))
         : [btn("Shortlist", "S", () => decide(l, "shortlist"), "primary"), btn("Skip", "X", () => decide(l, "skip"))],
-      postingButton(l.url)),
+      postingButton(l.url), notionButton(l.notion_url)),
+    l.only_in_notion ? el("p", { class: "muted", text: "This row is only in Notion, so set its Decision there." }) : null,
     props([
       ["Status", [st(g.kind, g.label), g.label]],
       ["Remote", remotePill(l.remote_label, "inline")],
       ["Location", l.location],
-      ["Pay", payText(l.pay) || "Not listed"],
+      ["Pay", leadPay(l) || "Not listed"],
       ["Role", role ? cap(role) : null],
-      ["Fit", l.rank_score != null ? [prio(l.rank_score), `${l.rank_score}${l.rank_verdict ? " · " + l.rank_verdict : ""}`] : "Not ranked yet"],
+      ["Skills match", typeof l.fit_score === "number"
+        ? [fitMeter(l.fit_score, l.fit), l.fit_basis === "jd" ? "from the job description" : "from keywords"]
+        : fitMeter(null, null, true)],
+      ["Rank", l.rank_score != null ? [prio(l.rank_score), `${l.rank_score}${l.rank_verdict ? " · " + l.rank_verdict : ""}`] : "Not ranked yet"],
       ["Posted", longDate(l.posted_date)],
       ["First seen", longDate(l.first_seen)],
       ["Deadline", longDate(l.deadline)],
       ["Source", l.portal ? cap(l.portal) : null],
     ]),
+    bullets("Skills you have", l.fit_matched),
+    bullets("Skills it asks for that you don't list", l.fit_missing),
     bullets("Filter notes", l.filter_reasons),
     bullets("Strengths", l.strengths),
     bullets("Gaps", l.gaps));
@@ -372,10 +430,14 @@ function renderLeads() {
   const current = list.find((l) => l.key === ui.lead) || null;
   const pane = list.length
     ? groupedList("Leads", list, leadBucket, LEAD_GROUPS, leadRow)
-    : empty(view[2], ui.query ? "No matches" : `Nothing in ${view[1].toLowerCase()}`,
-      ui.query ? "Try another word, or clear the search." : null);
+    : empty(view[2], ui.query || ui.fit !== "any" ? "No matches" : `Nothing in ${view[1].toLowerCase()}`,
+      ui.query || ui.fit !== "any" ? "Try another word or fit, or clear the search." : null);
+  const fitSelect = el("select", {
+    class: "mini", "aria-label": "Show leads by fit",
+    onchange: (e) => { ui.fit = e.target.value; ui.reveal = true; render(); },
+  }, FIT_FILTERS.map(([value, label]) => el("option", { value, selected: value === ui.fit ? true : null, text: label })));
   return [
-    topbar(["Leads", view[1]], searchBox("Search leads")),
+    topbar(["Leads", view[1]], fitSelect, searchBox("Search leads")),
     el("div", { class: `body split${ui.detail && current ? " show-detail" : ""}` },
       el("div", { class: "pane", id: "pane" }, pane), leadDetail(current)),
   ];
@@ -733,8 +795,17 @@ function renderSide() {
         "aria-current": ui.view === "leads" && ui.sub === key ? "page" : null,
       }, st(kind, label), el("span", { text: label }), el("span", { class: "count", text: String(leadCount(buckets)) })))),
     el("div", { class: "side-foot" },
-      el("p", { text: "Runs on this computer. Nothing is sent." }),
+      sourceNote(),
       el("button", { type: "button", class: "linkish", onclick: openHelp }, "Keyboard shortcuts", kbd("?"))));
+}
+
+function sourceNote() {
+  const source = data && data.source;
+  if (!source || source.kind !== "notion") return el("p", { text: "Runs on this computer. Nothing is sent." });
+  if (source.error) {
+    return el("p", { class: "warn-text", title: source.error, text: "Notion is out of reach, so this is the copy on this computer." });
+  }
+  return el("p", { text: "Jobs from your Notion database. Nothing is sent anywhere else." });
 }
 
 // ---------- command menu and help ----------
@@ -763,7 +834,7 @@ function commands() {
     if (draft.mark) list.push({ group: "Selected draft", label: "Clear the mark", run: () => markDraft(draft, null) });
   }
   list.push({ group: "Help", label: "Keyboard shortcuts", key: "?", run: openHelp });
-  list.push({ group: "Help", label: "Reload your files", run: load });
+  list.push({ group: "Help", label: "Reload your files", run: () => load(true) });
   return list;
 }
 

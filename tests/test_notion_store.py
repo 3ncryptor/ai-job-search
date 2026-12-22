@@ -231,7 +231,7 @@ class SyncTests(unittest.TestCase):
                                        "properties": {"Name": {"title": [{"text": {"content": "mine"}}]}}})
         self.ws.store().sync()
         self.assertEqual(len(self.ws.api.pages), 2)
-        self.assertEqual(len(self.ws.store().rows()), 1)
+        self.assertEqual(list(self.ws.store().view()), ["acme_ml-intern"])
 
     def test_a_deleted_database_is_reported(self):
         store = self.ws.store()
@@ -262,7 +262,7 @@ class SyncTests(unittest.TestCase):
         self._synced(**{f"job{i}": dict(ENTRY, title=f"Intern {i}") for i in range(5)})
         report = self.ws.store().sync()
         self.assertEqual((report["created"], report["unchanged"]), (0, 5))
-        self.assertEqual(len(self.ws.store().rows()), 5)
+        self.assertEqual(len(self.ws.store().view()), 5)
 
     def test_archived_rows_are_not_written_to(self):
         self._synced(a=dict(ENTRY))
@@ -392,6 +392,82 @@ class SyncTests(unittest.TestCase):
         self.ws.state.write_text("{not json", encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "not valid JSON"):
             self.ws.store().sync()
+
+
+
+class ViewTests(unittest.TestCase):
+    def setUp(self):
+        self.ws = Workspace({"a": dict(ENTRY), "b": dict(ENTRY, title="Data Intern")})
+        self.addCleanup(self.ws.close)
+        self.ws.store().setup("0123456789abcdef0123456789abcdef")
+        self.ws.store().sync()
+        self.calls_before = len(self.ws.api.calls)
+
+    def _edit(self, key, **changes):
+        seen = self.ws.seen()
+        seen[key].update(changes)
+        self.ws.state.write_text(json.dumps({"seen": seen}), encoding="utf-8")
+
+    def test_rows_read_from_notion_including_edits_made_there(self):
+        page = next(p for p in self.ws.api.pages.values() if ns.read_text(p["properties"]["Key"]) == "a")
+        page["properties"]["Location"] = {"rich_text": [{"plain_text": "Pune, India", "text": {"content": "x"}}]}
+        jobs = self.ws.store().view()
+        self.assertEqual(jobs["a"]["location"], "Pune, India")
+        self.assertEqual(jobs["a"]["fit_matched"], ["python", "sql"])
+        self.assertTrue(all(c[0] in ("GET",) or c[1].endswith("/query")
+                            for c in self.ws.api.calls[self.calls_before:]))  # nothing written
+
+    def test_a_job_changed_here_since_the_last_sync_shows_as_it_is_here(self):
+        self._edit("a", fit_score=12)
+        self.assertEqual(self.ws.store().view()["a"]["fit_score"], 12)
+
+    def test_a_decision_made_in_notion_wins_as_the_next_sync_would_make_it(self):
+        self._edit("a", fit_score=12, user_decision="skip")
+        self.ws.api.set_decision("a", "shortlist")
+        job = self.ws.store().view()["a"]
+        self.assertEqual((job["fit_score"], job["user_decision"]), (12, "shortlist"))
+        self.ws.store().sync()
+        self.assertEqual(self.ws.seen()["a"]["user_decision"], "shortlist")
+
+    def test_a_view_adds_no_missing_column(self):
+        db = next(iter(self.ws.api.databases))
+        del self.ws.api.databases[db]["properties"]["Fit score"]
+        self.ws.store().view()
+        self.assertNotIn("PATCH", [c[0] for c in self.ws.api.calls[self.calls_before:]])
+
+    def test_without_a_decision_column_the_local_decision_shows_as_sync_would_push_it(self):
+        self._edit("a", user_decision="skip")
+        self.ws.store().sync()
+        db = next(iter(self.ws.api.databases))
+        del self.ws.api.databases[db]["properties"]["Decision"]
+        self.assertEqual(self.ws.store().view()["a"]["user_decision"], "skip")
+
+    def test_a_decision_value_that_is_not_ours_is_ignored_as_sync_ignores_it(self):
+        self._edit("a", user_decision="skip")
+        self.ws.store().sync()
+        self.ws.api.set_decision("a", "maybe later")
+        self.assertEqual(self.ws.store().view()["a"]["user_decision"], "skip")
+
+    def test_a_pulled_decision_shows_with_the_local_row_sync_would_push(self):
+        page = next(p for p in self.ws.api.pages.values() if ns.read_text(p["properties"]["Key"]) == "a")
+        page["properties"]["Location"] = {"rich_text": [{"plain_text": "Pune", "text": {"content": "Pune"}}]}
+        self.ws.api.set_decision("a", "shortlist")
+        job = self.ws.store().view()["a"]
+        self.assertEqual((job["user_decision"], job["location"]), ("shortlist", "Bengaluru, India"))
+
+    def test_set_decision_writes_the_row_now_and_the_next_sync_keeps_it(self):
+        self.assertTrue(self.ws.store().set_decision("a", "skip"))
+        page = next(p for p in self.ws.api.pages.values() if ns.read_text(p["properties"]["Key"]) == "a")
+        self.assertEqual(page["properties"]["Decision"], {"select": {"name": "skip"}})
+        self._edit("a", user_decision="skip")
+        report = self.ws.store().sync()
+        self.assertEqual((report["decisions_pulled"], report["updated"]), (0, 1))
+        self.assertEqual(self.ws.seen()["a"]["user_decision"], "skip")
+
+    def test_set_decision_on_a_job_with_no_row_yet_waits_for_the_sync(self):
+        self.assertFalse(self.ws.store().set_decision("never-synced", "skip"))
+        with self.assertRaises(ValueError):
+            self.ws.store().set_decision("a", "maybe")
 
 
 class ApiTests(unittest.TestCase):

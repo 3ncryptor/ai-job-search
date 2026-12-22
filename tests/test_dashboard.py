@@ -15,11 +15,13 @@ import threading
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest import mock
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "tools"))
 
 import dashboard  # noqa: E402
+import notion_store  # noqa: E402
 import rank_state  # noqa: E402
 
 
@@ -31,7 +33,9 @@ def lead(title, **over):
     return base
 
 
-class DashboardCase(unittest.TestCase):
+class Fixture(unittest.TestCase):
+    """A repo with three leads, a tracker and drafts, and a local-source server on it."""
+
     def setUp(self):
         self._tmp = TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
@@ -87,6 +91,8 @@ class DashboardCase(unittest.TestCase):
     def seen(self):
         return json.loads(self.state.read_text(encoding="utf-8"))["seen"]
 
+
+class DashboardCase(Fixture):
     # -- pages and guards
     def test_page_carries_token_and_strict_headers(self):
         status, ctype, body, res = self.request("GET", "/")
@@ -190,6 +196,139 @@ class DashboardCase(unittest.TestCase):
                                                                    "mark": "sent"})[0], 400)
 
 
+class FakeStore:
+    """Stands in for notion_store.NotionStore: no test talks to Notion."""
+
+    def __init__(self, jobs=None, error=None):
+        self.jobs, self.error, self.views, self.decisions = jobs or {}, error, 0, []
+
+    def view(self):
+        self.views += 1
+        if self.error:
+            raise notion_store.NotionError(self.error)
+        return {k: dict(v) for k, v in self.jobs.items()}
+
+    def set_decision(self, key, decision):
+        if self.error:
+            raise notion_store.NotionError(self.error)
+        self.decisions.append((key, decision))
+        return True
+
+
+class NotionSourceTest(Fixture):
+    def setUp(self):
+        super().setUp()
+        self.store = FakeStore({
+            "a": {"title": "Alpha (edited in Notion)", "company": "Acme", "fit_score": 81, "fit_matched": ["python"],
+                  "fit_missing": ["sql"], "user_decision": "shortlist", "salary": "INR 60,000 a month",
+                  "page_url": "https://www.notion.so/abc"},
+            "n": {"title": "Only in Notion", "company": "Northwind", "filter_verdict": "pass"},
+        })
+        self.server, self.token = dashboard.serve(self.root, 0, source="notion", make_store=lambda: self.store)
+        self.port = self.server.server_address[1]
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+
+    def test_leads_come_from_notion_joined_with_the_local_copy(self):
+        state = self.get_json("/api/state")
+        self.assertEqual(state["source"], {"kind": "notion"})
+        leads = {row["key"]: row for row in state["leads"]}
+        self.assertEqual(set(leads), {"a", "b", "c", "n"})
+        a = leads["a"]
+        self.assertEqual((a["title"], a["fit_score"], a["user_decision"]),
+                         ("Alpha (edited in Notion)", 81, "shortlist"))
+        self.assertEqual(a["pay"]["min"], 2000)  # the structured pay is only local
+        self.assertEqual(a["notion_url"], "https://www.notion.so/abc")
+        self.assertEqual(leads["n"]["company"], "Northwind")
+        self.assertTrue(leads["n"]["only_in_notion"])
+        self.assertNotIn("only_in_notion", leads["a"])
+        self.assertNotIn("notion_url", leads["b"])
+
+    def fresh(self):
+        status, _, body, _ = self.request("GET", "/api/state?fresh=1", headers={"X-Dashboard-Token": self.token})
+        self.assertEqual(status, 200, body)
+        return json.loads(body)
+
+    def test_notion_is_read_once_in_a_while_unless_the_page_asks_for_fresh(self):
+        self.get_json("/api/state")
+        self.get_json("/api/state")
+        self.assertEqual(self.store.views, 1)
+        self.get_json("/api/state?fresh=1")  # without the page's token: the cache
+        self.assertEqual(self.store.views, 1)
+        with mock.patch.object(dashboard, "NOTION_MIN_GAP", 0):
+            self.fresh()
+        self.assertEqual(self.store.views, 2)
+
+    def test_even_fresh_reads_keep_a_gap_between_them(self):
+        self.fresh()
+        self.fresh()
+        self.assertEqual(self.store.views, 1)
+
+    def test_a_read_that_started_before_a_write_is_not_kept(self):
+        ws = dashboard.Workspace(self.root, source="notion", make_store=lambda: self.store)
+        original = self.store.view
+
+        def view_then_write():
+            jobs = original()
+            ws._forget_notion()  # a decision lands while this read is under way
+            return jobs
+
+        self.store.view = view_then_write
+        ws.notion_jobs()
+        self.store.view = original
+        ws.notion_jobs()
+        self.assertEqual(self.store.views, 2)
+
+    def test_when_notion_is_out_of_reach_the_local_copy_shows_and_says_why(self):
+        self.store.error = "could not reach Notion (timed out)"
+        state = self.fresh()
+        self.assertIn("timed out", state["source"]["error"])
+        self.assertEqual({row["key"] for row in state["leads"]}, {"a", "b", "c"})
+
+    def test_a_decision_goes_to_the_local_copy_and_to_notion(self):
+        status, _, body, _ = self.request("POST", "/api/leads/decision", {"key": "b", "decision": "skip"})
+        self.assertEqual(status, 200, body)
+        self.assertEqual(self.seen()["b"]["user_decision"], "skip")
+        self.assertEqual(self.store.decisions, [("b", "skip")])
+        self.assertNotIn("notion_error", json.loads(body))
+
+    def test_a_decision_on_a_job_notion_has_no_row_for_yet_says_so(self):
+        self.store.set_decision = lambda key, decision: False
+        status, _, body, _ = self.request("POST", "/api/leads/decision", {"key": "c", "decision": "skip"})
+        self.assertEqual(status, 200)
+        self.assertTrue(json.loads(body)["notion_pending"])
+
+    def test_the_server_reads_notion_with_one_short_try(self):
+        with mock.patch.dict("os.environ", {"NOTION_TOKEN": "ntn_0123456789abcdefghij"}):
+            store = dashboard.Workspace(self.root, source="notion")._notion_store()
+        self.assertEqual((store.api._attempts, store.api._timeout), (1, dashboard.NOTION_TIMEOUT))
+
+    def test_a_decision_notion_refuses_is_still_saved_here(self):
+        self.store.error = "Notion answered 502: bad gateway"
+        status, _, body, _ = self.request("POST", "/api/leads/decision", {"key": "b", "decision": "skip"})
+        self.assertEqual(status, 200)
+        self.assertIn("502", json.loads(body)["notion_error"])
+        self.assertEqual(self.seen()["b"]["user_decision"], "skip")
+
+
+class RunLockTest(Fixture):
+    def test_writes_wait_for_a_pipeline_run_or_notion_sync(self):
+        import pipeline
+        with pipeline.RunLock(self.root / "job_scraper" / "pipeline.lock"):
+            status, _, body, _ = self.request("POST", "/api/leads/decision", {"key": "a", "decision": "skip"})
+            self.assertEqual(status, 409, body)
+            self.assertIn("try again", json.loads(body)["error"])
+            self.assertEqual(self.request("POST", "/api/filters", {"filters": {}})[0], 409)
+        self.assertNotIn("user_decision", self.seen()["a"])
+        self.assertEqual(self.request("POST", "/api/leads/decision", {"key": "a", "decision": "skip"})[0], 200)
+
+    def test_the_local_source_never_touches_notion(self):
+        ws = dashboard.Workspace(self.root, make_store=lambda: self.fail("asked for Notion"))
+        self.assertEqual(ws.snapshot()["source"], {"kind": "local"})
+        ws.set_decision("a", "shortlist")
+
+
 class DashboardSourceTest(unittest.TestCase):
     """The page never builds HTML from strings and never talks to anything but this server."""
 
@@ -200,7 +339,8 @@ class DashboardSourceTest(unittest.TestCase):
         self.assertNotIn("http://", source.replace('"http:"', ""))
         self.assertNotIn("mailto:", source)
 
-    def test_server_makes_no_outbound_calls(self):
+    def test_server_reaches_out_only_through_the_notion_store(self):
+        # With --source notion, tools/notion_store.py talks to api.notion.com; the server itself never does.
         source = (REPO / "tools" / "dashboard.py").read_text(encoding="utf-8")
         imports = re.findall(r"^\s*(?:import|from)\s+([\w.]+)", source, re.M)
         for banned in ("urllib.request", "smtplib", "http.client", "requests", "subprocess", "socket", "ftplib"):

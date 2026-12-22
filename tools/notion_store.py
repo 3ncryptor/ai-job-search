@@ -135,10 +135,11 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 class NotionApi:
     """Calls to api.notion.com with the integration token."""
 
-    def __init__(self, token: str, sleep=time.sleep, timeout: float = 30):
+    def __init__(self, token: str, sleep=time.sleep, timeout: float = 30, attempts: int = MAX_ATTEMPTS):
         self._token = token
         self._sleep = sleep
         self._timeout = timeout
+        self._attempts = max(1, attempts)
         self._urlopen = urllib.request.build_opener(_NoRedirect).open
 
     def __call__(self, method: str, path: str, body=None):
@@ -149,8 +150,8 @@ class NotionApi:
         # A create that timed out may still have happened, so only a 429 (refused
         # before any work) is retried for one; reads and updates are safe to repeat.
         repeatable = method != "POST" or path.endswith("/query")
-        for attempt in range(MAX_ATTEMPTS):
-            last = attempt + 1 == MAX_ATTEMPTS
+        for attempt in range(self._attempts):
+            last = attempt + 1 == self._attempts
             request = urllib.request.Request(API + path, data=data, method=method, headers={
                 "Authorization": f"Bearer {self._token}", "Notion-Version": NOTION_VERSION,
                 "Content-Type": "application/json"})
@@ -295,7 +296,7 @@ def _read_value(prop, kind):
 
 
 def row(page: dict) -> dict:
-    """A database row as a job, for the dashboard."""
+    """A database row as a job."""
     props = page.get("properties") or {}
     value = {name: _read_value(props.get(name), kind) for name, kind in PROPERTIES.items()}
     split = lambda text: [s.strip() for s in (text or "").split(",") if s.strip()]  # noqa: E731
@@ -377,8 +378,11 @@ class NotionStore:
         _write_json(self.sync_state, {"database_id": db["id"], "database_url": db.get("url"), "rows": {}})
         return db
 
-    def _database(self, saved: dict) -> tuple[str, bool]:
-        """The database id, and whether its Decision column was there, as a select, before this call."""
+    def _database(self, saved: dict, repair: bool = True) -> tuple[str, bool]:
+        """The database id, and whether its Decision column was there, as a select, before this call.
+
+        With `repair`, columns the store needs and the database lacks are added.
+        """
         db_id = saved.get("database_id")
         if not db_id:
             raise ValueError("no Notion database yet; run `python3 tools/notion_store.py setup --parent <page link>`")
@@ -390,7 +394,7 @@ class NotionStore:
         decision = props.get("Decision")
         can_pull = isinstance(decision, dict) and decision.get("type") == "select"
         missing = {n: {k: {}} for n, k in PROPERTIES.items() if n not in props}
-        if missing:
+        if missing and repair:
             self._write("PATCH", f"/databases/{db_id}", {"properties": missing})
         return db_id, can_pull
 
@@ -410,10 +414,54 @@ class NotionStore:
                 return pages
             cursors.add(cursor)
 
-    def rows(self) -> list:
-        """Every row this store manages, as jobs (rows without a Key are left out)."""
-        db_id, _ = self._database(self._load())
-        return [r for r in (row(p) for p in self._pages(db_id)) if r["key"]]
+    def view(self) -> dict:
+        """The jobs as the next sync would leave them, by key, read without writing anything.
+
+        Each comes from its Notion row, or from seen_jobs.json where the job changed here
+        since the last sync. A decision changed in Notion since then wins, as in sync().
+        Rows without a Key are left out.
+        """
+        saved = self._load()
+        db_id, can_pull = self._database(saved, repair=False)
+        known = saved.get("rows") if isinstance(saved.get("rows"), dict) else {}
+        _, seen = _load_seen(self.state)
+        jobs = {}
+        for page in self._pages(db_id):
+            remote = row(page)
+            key = remote["key"]
+            if not key or key in jobs:
+                continue
+            entry, last = seen.get(key), known.get(key) if isinstance(known.get(key), dict) else {}
+            job = remote
+            if isinstance(entry, dict):
+                # The same rules as sync(): a decision it would pull, and the local row it would push.
+                decision = _read_select((page.get("properties") or {}).get("Decision"))
+                pull = can_pull and decision != last.get("decision") and (decision in DECISIONS or decision is None)
+                props = properties(key, entry)
+                if not can_pull or pull or _digest(props) != last.get("hash"):
+                    job = row({"properties": props})
+                local = entry.get("user_decision")
+                job["user_decision"] = decision if pull else local if local in DECISIONS else None
+            job["page_url"] = remote["page_url"]
+            jobs[key] = job
+        return jobs
+
+    def set_decision(self, key: str, decision) -> bool:
+        """Write one decision to its row now. False when the job has no row yet (the next sync adds it)."""
+        if decision is not None and decision not in DECISIONS:
+            raise ValueError("decision must be shortlist, skip or None")
+        saved = self._load()
+        last = (saved.get("rows") or {}).get(key)
+        if not isinstance(last, dict) or not isinstance(last.get("page_id"), str):
+            return False
+        result = self.api("PATCH", f"/pages/{last['page_id']}", {"properties": {"Decision": _select(decision)}})
+        if isinstance(result, NotFound):
+            return False
+        # The row now differs from the hash: the next sync writes it whole, and doesn't pull this back.
+        last["decision"] = decision
+        last.pop("hash", None)
+        _write_json(self.sync_state, saved)
+        return True
 
     def sync(self) -> dict:
         """Pull decisions made in Notion, then push new and changed jobs.
@@ -469,7 +517,7 @@ class NotionStore:
                 known.setdefault(key, {})["decision"] = remote
                 report["decisions_pulled"] += 1
         props = properties(key, entry)
-        digest = hashlib.sha256(json.dumps(props, sort_keys=True).encode("utf-8")).hexdigest()
+        digest = _digest(props)
         if page is not None and digest == last.get("hash"):
             report["unchanged"] += 1
             return
@@ -495,6 +543,10 @@ class NotionStore:
         report["created" if page is None else "updated"] += 1
         known[key] = {"page_id": result["id"], "hash": digest,
                       "decision": entry.get("user_decision") if entry.get("user_decision") in DECISIONS else None}
+
+
+def _digest(props: dict) -> str:
+    return hashlib.sha256(json.dumps(props, sort_keys=True).encode("utf-8")).hexdigest()
 
 
 def _set_decision(entry: dict, decision) -> None:
