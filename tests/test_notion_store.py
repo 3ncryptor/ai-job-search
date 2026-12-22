@@ -171,6 +171,19 @@ class SyncTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "already"):
             store.setup("0123456789abcdef0123456789abcdef")
 
+    def test_a_page_link_in_any_form_notion_gives_finds_the_page(self):
+        expected = "43e769f3-4d9e-81c6-b55c-c8fe011766df"
+        for link in ("https://app.notion.com/p/43e769f34d9e81c6b55cc8fe011766df?pvs=204",
+                     "https://www.notion.so/Job-search-43e769f34d9e81c6b55cc8fe011766df",
+                     "https://www.notion.com/43e769f34d9e81c6b55cc8fe011766df",
+                     "https://acme.notion.site/Jobs-43e769f34d9e81c6b55cc8fe011766df",
+                     "43e769f3-4d9e-81c6-b55c-c8fe011766df"):
+            self.assertEqual(ns.page_id_from(link), expected, link)
+        for link in ("http://app.notion.com/p/43e769f34d9e81c6b55cc8fe011766df",
+                     "https://app.notion.com.evil.test/p/43e769f34d9e81c6b55cc8fe011766df"):
+            with self.assertRaises(ValueError, msg=link):
+                ns.page_id_from(link)
+
     def test_setup_refuses_something_that_is_not_a_page_id(self):
         with self.assertRaisesRegex(ValueError, "page"):
             self.ws.store().setup("https://evil.example/page")
