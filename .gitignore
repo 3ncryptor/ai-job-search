@@ -32,6 +32,8 @@ salary_data.json
 **/job_scraper/review_marks.json
 # Your company watchlist for tools/company_feeds.py.
 job_watchlist.json
+# Your skills and levels for tools/fit_score.py.
+fit_profile.json
 **/job_scraper/*.md
 *_BehavioralReport.pdf
 linkedin_Profile.pdf

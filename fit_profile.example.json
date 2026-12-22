@@ -1,0 +1,11 @@
+{
+  "_comment": "Your skills, for the fit score (tools/fit_score.py). Run `python3 tools/fit_score.py init` to copy this to fit_profile.json (gitignored), then add one entry per skill: {\"name\": \"Python\", \"level\": \"strong\"}. level is strong, working or learning; add \"aliases\": [\"...\"] for spellings of your own. FIT_SCORE.md explains the score.",
+  "skills": [],
+  "weights": {
+    "strong": 1.0,
+    "working": 0.75,
+    "learning": 0.4,
+    "required": 2.0,
+    "nice_to_have": 1.0
+  }
+}
