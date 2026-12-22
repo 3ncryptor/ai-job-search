@@ -35,6 +35,7 @@ Stdlib only (http.server). Static files are in tools/dashboard/.
 import argparse
 import contextlib
 import csv
+import hashlib
 import json
 import os
 import re
@@ -87,9 +88,18 @@ CONTENT_TYPES = {".pdf": "application/pdf", ".tex": "text/plain; charset=utf-8",
                  ".eml": "text/plain; charset=utf-8"}
 STATIC_FILES = {"/": ("index.html", "text/html; charset=utf-8"),
                 "/app.js": ("app.js", "text/javascript; charset=utf-8"),
-                "/app.css": ("app.css", "text/css; charset=utf-8")}
+                "/app.css": ("app.css", "text/css; charset=utf-8"),
+                # Installable as an app (a PWA): its manifest, icons and service worker.
+                "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
+                "/sw.js": ("sw.js", "text/javascript; charset=utf-8"),
+                "/icon.svg": ("icon.svg", "image/svg+xml"),
+                "/icon-192.png": ("icon-192.png", "image/png"),
+                "/icon-512.png": ("icon-512.png", "image/png"),
+                "/icon-maskable-512.png": ("icon-maskable-512.png", "image/png")}
 PAGE_CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; "
-            "frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+            "manifest-src 'self'; worker-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; "
+            "frame-ancestors 'none'")
+HOST_NAME = re.compile(r"^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$")
 # Draft files open only inside the dashboard. Text is also sandboxed; a PDF is
 # not, because browsers refuse to render a PDF in a sandboxed frame.
 FILE_CSP = "default-src 'none'; frame-ancestors 'self'"
@@ -532,7 +542,15 @@ def _example_comment(path: Path) -> str | None:
     return comment if isinstance(comment, str) else None
 
 
-def make_handler(ws: Workspace, token: str, port_ref: dict):
+def _shell_version() -> str:
+    """Changes whenever a file of the page does, so an installed app picks up the new one."""
+    digest = hashlib.sha256()
+    for name, _ in sorted(STATIC_FILES.values()):
+        digest.update(name.encode() + b"\0" + (STATIC / name).read_bytes())
+    return digest.hexdigest()[:16]
+
+
+def make_handler(ws: Workspace, token: str, port_ref: dict, allowed_hosts: tuple = ()):
     class Handler(BaseHTTPRequestHandler):
         server_version = "JobSearchDashboard"
         sys_version = ""
@@ -542,16 +560,22 @@ def make_handler(ws: Workspace, token: str, port_ref: dict):
 
         # -- guards
         def _host_ok(self) -> bool:
+            # Tailscale marks requests that came in from the public internet through Funnel; never those.
+            if self.headers.get("Tailscale-Funnel-Request"):
+                return False
             host = (self.headers.get("Host") or "").lower()
             port = port_ref["port"]
-            return host in (f"127.0.0.1:{port}", f"localhost:{port}")
+            # An allowed name is one you serve over HTTPS yourself, such as with Tailscale Serve.
+            return host in (f"127.0.0.1:{port}", f"localhost:{port}", *allowed_hosts,
+                            *(f"{h}:443" for h in allowed_hosts))
 
         def _origin_ok(self) -> bool:
             origin = self.headers.get("Origin")
             if origin is None:
                 return True
             port = port_ref["port"]
-            return origin in (f"http://127.0.0.1:{port}", f"http://localhost:{port}")
+            return origin in (f"http://127.0.0.1:{port}", f"http://localhost:{port}",
+                              *(f"https://{h}" for h in allowed_hosts))
 
         def _send(self, status, body: bytes, ctype: str, csp: str = PAGE_CSP, extra=None):
             self.send_response(status)
@@ -597,6 +621,8 @@ def make_handler(ws: Workspace, token: str, port_ref: dict):
                 body = (STATIC / name).read_bytes()
                 if name == "index.html":
                     body = body.replace(b"__TOKEN__", token.encode("ascii"))
+                elif name == "sw.js":
+                    body = body.replace(b"__VERSION__", shell_version.encode("ascii"))
                 return self._send(HTTPStatus.OK, body, ctype)
             if path == "/api/state":
                 # Fresh data reads Notion now, so only the page itself, which carries the token, may ask.
@@ -663,15 +689,26 @@ def make_handler(ws: Workspace, token: str, port_ref: dict):
                 return self._error(HTTPStatus.INTERNAL_SERVER_ERROR, f"could not write the file: {exc.strerror or exc}")
             return self._json(HTTPStatus.OK, result)
 
+    shell_version = _shell_version()
     return Handler
 
 
-def serve(root: Path, port: int, host: str = "127.0.0.1", source: str = "local", make_store=None):
+def allowed_host(name: str) -> str:
+    """A host name for --allow-host, lower-cased. Raises ValueError for anything else."""
+    name = (name or "").strip().lower().rstrip(".")
+    if not HOST_NAME.match(name) or name == "localhost":
+        raise ValueError(f"{name!r} is not a host name (give one like laptop.tailnet-name.ts.net)")
+    return name
+
+
+def serve(root: Path, port: int, host: str = "127.0.0.1", source: str = "local", make_store=None,
+          allowed_hosts=()):
     """Build the server (not started). Returns (server, token)."""
     token = secrets.token_urlsafe(24)
     port_ref = {"port": port}
     ws = Workspace(root, source=source, make_store=make_store)
-    server = ThreadingHTTPServer((host, port), make_handler(ws, token, port_ref))
+    hosts = tuple(allowed_host(h) for h in allowed_hosts)
+    server = ThreadingHTTPServer((host, port), make_handler(ws, token, port_ref, hosts))
     port_ref["port"] = server.server_address[1]
     return server, token
 
@@ -683,18 +720,26 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
     parser.add_argument("--open", action="store_true", help="open the dashboard in your browser")
+    parser.add_argument("--allow-host", action="append", default=[], metavar="NAME",
+                        help="also answer to this host name, one you serve over HTTPS yourself, such as with "
+                             "Tailscale Serve, so a phone can open and install the dashboard (DASHBOARD.md)")
     parser.add_argument("--source", choices=SOURCES, default="local",
                         help="where jobs come from: seen_jobs.json (local) or your Notion database (notion)")
     parser.add_argument("--root", type=Path, default=ROOT, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     try:
-        server, _ = serve(args.root, args.port, source=args.source)
+        server, _ = serve(args.root, args.port, source=args.source, allowed_hosts=args.allow_host)
+    except ValueError as exc:
+        print(f"dashboard: {exc}", file=sys.stderr)
+        return 2
     except OSError as exc:
         print(f"dashboard: cannot listen on 127.0.0.1:{args.port} ({exc.strerror}); try --port {args.port + 1}",
               file=sys.stderr)
         return 1
     url = f"http://127.0.0.1:{server.server_address[1]}/"
     print(f"Job search dashboard: {url}  (local only; Ctrl+C to stop)")
+    for name in args.allow_host:
+        print(f"Also answers at https://{allowed_host(name)}/ when you serve it there over HTTPS")
     if args.open:
         webbrowser.open(url)
     try:

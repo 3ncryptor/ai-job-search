@@ -8,6 +8,23 @@ python3 tools/dashboard.py --open        # Windows: python tools\dashboard.py --
 
 It opens http://127.0.0.1:8765. Use `--port 8766` if that port is busy. Stop it with Ctrl+C. Python's standard library is all it needs.
 
+## Install it as an app
+
+The dashboard is a small web app you can install, so it opens in its own window like any other app. In Chrome or Edge, open it and choose **Install** in the address bar (or the menu's **Install page as app**); in Safari on a Mac, **File > Add to Dock**. `127.0.0.1` counts as a secure address, so this works on your laptop as it is.
+
+The installed app talks to the same server, so the server has to be running for it to show your jobs. It keeps a copy of the page itself, not your data, for when the server is off.
+
+### On your phone
+
+A phone can only install an app from an `https://` address, and the server only listens on your laptop. The simplest private way to give it one is [Tailscale](https://tailscale.com), installed on the laptop and the phone with the same account:
+
+```bash
+tailscale serve --bg 8765                                  # https://<laptop>.<tailnet>.ts.net, private to your tailnet
+python3 tools/dashboard.py --allow-host <laptop>.<tailnet>.ts.net
+```
+
+`--allow-host` lets the server answer to that name as well as `127.0.0.1`; changes are only taken from a page served over `https://` on it. Open `https://<laptop>.<tailnet>.ts.net` on the phone and add it to the home screen (Safari's Share menu, or Chrome's **Install app**). Only devices signed in to your tailnet can reach it, but each one can do everything the page can, so don't share the tailnet, and don't use `tailscale funnel`, which would put the dashboard on the public internet (the server refuses requests that come in through Funnel). The laptop has to be on and the server running.
+
 ## Jobs from Notion
 
 ```bash
@@ -74,10 +91,11 @@ It never sends an email, submits an application or contacts a company. The serve
 
 A web page you have open elsewhere could try to talk to a local server, so the dashboard:
 
-- answers only when the address is `127.0.0.1` or `localhost` on its own port, which blocks DNS-rebinding tricks;
+- answers only when the address is `127.0.0.1` or `localhost` on its own port, or a name you gave with `--allow-host`, which blocks DNS-rebinding tricks;
 - accepts a change only from its own page: each request needs the random token placed in the page when the server starts, a matching `Origin`, and a JSON body;
 - serves only draft files matching the patterns above, never anything else in the folder, and never follows a symlink out of it;
-- sends a strict Content-Security-Policy, and shows text drafts in a sandbox, so a draft or a job title can never run code in the page.
+- sends a strict Content-Security-Policy, and shows text drafts in a sandbox, so a draft or a job title can never run code in the page;
+- lets its service worker keep only the page's own files, never `/api/` or your drafts.
 
 The page builds everything with `textContent`, never HTML strings, and only links to `http` or `https` addresses.
 

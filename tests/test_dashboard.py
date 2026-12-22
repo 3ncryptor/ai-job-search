@@ -492,6 +492,76 @@ class SettingsTest(Fixture):
         self.assertEqual(len(self.read("job_watchlist.json")["companies"]), 2)
 
 
+class InstallableAppTest(Fixture):
+    def test_the_page_links_a_manifest_and_the_policy_allows_it_and_the_worker(self):
+        _, _, body, res = self.request("GET", "/")
+        self.assertIn(b'rel="manifest" href="/manifest.webmanifest"', body)
+        csp = res.getheader("Content-Security-Policy")
+        self.assertIn("manifest-src 'self'", csp)
+        self.assertIn("worker-src 'self'", csp)
+        status, ctype, manifest, _ = self.request("GET", "/manifest.webmanifest")
+        self.assertEqual((status, ctype), (200, "application/manifest+json"))
+        manifest = json.loads(manifest)
+        self.assertEqual((manifest["start_url"], manifest["display"]), ("/", "standalone"))
+        for icon in manifest["icons"]:
+            status, ctype, data, _ = self.request("GET", icon["src"])
+            self.assertEqual((status, ctype), (200, icon["type"]), icon["src"])
+            if icon["type"] == "image/png":
+                self.assertTrue(data.startswith(b"\x89PNG"))
+
+    def test_every_file_the_page_needs_is_in_the_repository(self):
+        import subprocess
+        try:
+            tracked = subprocess.run(["git", "ls-files", "tools/dashboard"], cwd=REPO, capture_output=True,
+                                     text=True, check=True).stdout.split()
+        except (OSError, subprocess.CalledProcessError):
+            self.skipTest("not a git checkout")
+        for name, _ in dashboard.STATIC_FILES.values():
+            self.assertIn(f"tools/dashboard/{name}", tracked, f"{name} is not tracked; check .gitignore")
+
+    def test_the_worker_stores_only_the_app_shell_and_is_versioned_by_its_files(self):
+        status, ctype, body, _ = self.request("GET", "/sw.js")
+        self.assertEqual(status, 200)
+        self.assertIn("javascript", ctype)
+        text = body.decode("utf-8")
+        self.assertNotIn("__VERSION__", text)
+        self.assertIn(f"shell-{dashboard._shell_version()}", text)
+        shell = re.search(r"const SHELL = \[(.*?)\];", text, re.S).group(1)
+        self.assertNotIn("/api", shell)
+        self.assertNotIn("/files", shell)
+
+
+class AllowedHostTest(Fixture):
+    def setUp(self):
+        super().setUp()
+        self.server, self.token = dashboard.serve(self.root, 0, allowed_hosts=["Laptop.tail1234.ts.net."])
+        self.port = self.server.server_address[1]
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+
+    def test_a_name_you_serve_over_https_is_answered_and_others_are_not(self):
+        self.assertEqual(self.request("GET", "/api/state", host="laptop.tail1234.ts.net")[0], 200)
+        self.assertEqual(self.request("GET", "/api/state", host="laptop.tail1234.ts.net:443")[0], 200)
+        self.assertEqual(self.request("GET", "/api/state", host="evil.ts.net")[0], 403)
+        body = {"key": "a", "decision": "skip"}
+        status, _, _, _ = self.request("POST", "/api/leads/decision", body,
+                                       {"Origin": "https://laptop.tail1234.ts.net"}, host="laptop.tail1234.ts.net")
+        self.assertEqual(status, 200)
+        self.assertEqual(self.request("POST", "/api/leads/decision", body, {"Origin": "http://laptop.tail1234.ts.net"},
+                                      host="laptop.tail1234.ts.net")[0], 403)  # only over HTTPS
+
+    def test_a_request_from_the_public_internet_through_tailscale_funnel_is_refused(self):
+        status, _, _, _ = self.request("GET", "/api/state", headers={"Tailscale-Funnel-Request": "?1"},
+                                       host="laptop.tail1234.ts.net")
+        self.assertEqual(status, 403)
+
+    def test_only_plain_host_names_are_taken(self):
+        for bad in ("*.ts.net", "localhost", "10.0.0.5", "laptop", "a b.ts.net", "evil.com/x", ""):
+            with self.assertRaises(ValueError, msg=bad):
+                dashboard.allowed_host(bad)
+
+
 class DashboardSourceTest(unittest.TestCase):
     """The page never builds HTML from strings and never talks to anything but this server."""
 
