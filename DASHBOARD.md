@@ -20,7 +20,7 @@ With `--source notion` the Leads view reads your Notion database (set it up as [
 
 | View | Reads | What you can do |
 |---|---|---|
-| **Leads** | `job_scraper/seen_jobs.json` (written by `/scrape`, `/rank` and `tools/pipeline.py`), or your Notion database with `--source notion` | Browse every lead with its filter verdict, remote label, pay, skills match ([FIT_SCORE.md](FIT_SCORE.md)) and rank score. Leads are grouped by where they stand. The sidebar switches between Active, Shortlisted, Needs a look, Filtered out, Skipped and All leads, and the list can show only high or medium fits. Select a lead to see its details on the right: pay, remote label, skills match with the skills you have and the ones it asks for that you don't list, rank score, the filter notes, strengths and gaps. From there you can open the posting or its Notion row, or **Shortlist** or **Skip** the lead (Undo takes either back). |
+| **Leads** | `job_scraper/seen_jobs.json` (written by `/scrape`, `/rank` and `tools/pipeline.py`), or your Notion database with `--source notion` | Browse every lead with its filter verdict, remote label, pay, skills match ([FIT_SCORE.md](FIT_SCORE.md)) and rank score. Leads are grouped by where they stand. The sidebar switches between Active, Shortlisted, Needs a look, Filtered out, Skipped and All leads, and the list can show only high or medium fits. Select a lead to see its details on the right: pay, remote label, skills match with the skills you have and the ones it asks for that you don't list, rank score, the filter notes, strengths and gaps. From there you can open the posting or its Notion row, or **Shortlist** or **Skip** the lead (Undo takes either back). **Add a lead** takes a posting you found yourself, such as a post on X: paste its link, the role, the company and its text, and it goes through your filters and skills match like a lead the search found. |
 | **Applications** | `job_search_tracker.csv` | Read your applications, grouped by status, with details on the right. `/apply`, `/status` and `/outcome` still own this file, so it is read only here. |
 | **Drafts** | `cv/main_*`, `cover_letters/cover_*`, `drafts/emails/*` | Read each tailored CV, cover letter and email draft, grouped by company and role. A PDF shows as it will look; `.tex`, `.typ`, `.md`, `.txt` and `.eml` show as text. Mark a draft **Approve** or **Reject** to keep track of what you've checked. |
 | **Filters** | `job_filters.json` (see [FILTERS.md](FILTERS.md)) | Change any filter in a form and save: countries, on-site cities and countries, pay floors (one per country too), role types, skills, posting age and the rest. Saving checks the values, writes the file, and re-checks every stored lead, then tells you how many now pass, need a look or are filtered out. Nothing is deleted. |
@@ -44,6 +44,7 @@ Most things have a key:
 | `J` / `K` or `↓` / `↑` | Move through the list |
 | `Enter` | Open details (on a narrow window) |
 | `S` / `X` / `U` | Shortlist, skip, or undo the last decision |
+| `N` | Add a lead (in Leads) |
 | `O` | Open the posting in a new tab |
 | `A` / `R` | Approve or reject the selected draft |
 | `/` | Search |
@@ -56,6 +57,7 @@ Most things have a key:
 Only these things, all files in this folder:
 
 - **Shortlist / Skip** sets `user_decision` (`shortlist` or `skip`) and `user_decision_date` on the lead in `seen_jobs.json`, and with `--source notion` the Decision on its Notion row. `/rank` then ranks shortlisted jobs first, even ones your filters failed, and leaves skipped jobs out (counted as `excluded_by_user`).
+- **Add a lead** stores the posting in `seen_jobs.json` through `scrape_state.py store`, as a scheduled run does, marked `source: manual`. The text you paste feeds the filters and skills match and is then dropped, like any posting's.
 - **Save filters** writes `job_filters.json` and re-applies it to stored leads.
 - **Save** on Search, Skills or Companies writes `pipeline_settings.json`, `fit_profile.json` (and scores stored leads again) or `job_watchlist.json`.
 - **Approve / Reject** writes `job_scraper/review_marks.json`. It is a note for you; nothing reads it to act.

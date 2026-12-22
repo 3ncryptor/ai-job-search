@@ -341,6 +341,16 @@ select.mini {
 .cmd span:first-child { flex: 1; }
 .p-empty { padding: 18px 12px; color: var(--faint); }
 .help { width: min(460px, 100%); padding: 6px 0; }
+.add { width: min(520px, 100%); max-height: 80vh; overflow: auto; padding: 18px 20px; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 10px; }
+.add h2 { margin: 0; font-size: 14px; font-weight: 600; }
+.add .muted { margin: 0; }
+.a-field { display: flex; flex-direction: column; gap: 4px; font-weight: 500; }
+.a-field input, .a-field textarea { width: 100%; padding: 6px 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); font-weight: 400; }
+.a-field input { height: 30px; }
+.a-field textarea { resize: vertical; }
+.a-field input:focus, .a-field textarea:focus { outline: none; border-color: var(--accent); }
+.a-status { margin: 0; min-height: 18px; color: var(--warn); font-size: 12px; }
+.a-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .help h2 { margin: 0; padding: 14px 20px 8px; font-size: 13px; font-weight: 600; }
 .help dl { display: grid; grid-template-columns: 1fr auto; gap: 0; margin: 0; padding: 0 8px 10px; }
 .help dt, .help dd { margin: 0; padding: 7px 12px; border-top: 1px solid var(--line-soft); }
