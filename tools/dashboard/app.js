@@ -89,12 +89,13 @@ function postingButton(url) {
     "Open posting", el("span", { class: "ext", "aria-hidden": "true", text: "↗" })) : null;
 }
 
-// A link to the lead's row in Notion; only an https link on notion.so or a notion.site page.
+// A link to the lead's row in Notion; only an https link on Notion's own hosts or a notion.site page.
 function notionButton(url) {
   let href = null;
   try {
     const u = new URL(String(url || ""));
-    if (u.protocol === "https:" && (["notion.so", "www.notion.so"].includes(u.hostname) || u.hostname.endsWith(".notion.site"))) href = u.href;
+    const hosts = ["notion.so", "www.notion.so", "notion.com", "www.notion.com", "app.notion.com"];
+    if (u.protocol === "https:" && (hosts.includes(u.hostname) || u.hostname.endsWith(".notion.site"))) href = u.href;
   } catch (_) { /* no link */ }
   return href ? el("a", { class: "btn ghost", href, target: "_blank", rel: "noopener noreferrer" },
     "Open in Notion", el("span", { class: "ext", "aria-hidden": "true", text: "↗" })) : null;

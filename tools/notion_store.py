@@ -65,6 +65,8 @@ WRITE_PAUSE = 0.35  # Notion allows about three requests a second
 MAX_BYTES = 20 * 1024 * 1024  # one reply; a page of 100 rows is far smaller
 TOKEN_RE = re.compile(r"[A-Za-z0-9_-]{20,200}")
 DECISIONS = ("shortlist", "skip")
+# Where Notion serves its pages; links copied in the app today are app.notion.com/p/<id>.
+NOTION_HOSTS = ("notion.so", "www.notion.so", "notion.com", "www.notion.com", "app.notion.com")
 TOKEN_HELP = ("set NOTION_TOKEN to your integration's token (create one at https://www.notion.so/my-integrations), "
               "in your environment or in the repo's .env")
 
@@ -318,8 +320,8 @@ def page_id_from(target: str) -> str:
     parts = urlsplit(target)
     if parts.scheme:
         host = (parts.hostname or "").lower()
-        if parts.scheme != "https" or not (host in ("notion.so", "www.notion.so") or host.endswith(".notion.site")):
-            raise ValueError("give the link of a Notion page (notion.so) or its 32-character id")
+        if parts.scheme != "https" or not (host in NOTION_HOSTS or host.endswith(".notion.site")):
+            raise ValueError("give the link of a Notion page (Share > Copy link) or its 32-character id")
         target = parts.path.rstrip("/").rsplit("/", 1)[-1]
     match = re.search(r"([0-9a-f]{32})$", target.replace("-", "").lower())
     if not match:
