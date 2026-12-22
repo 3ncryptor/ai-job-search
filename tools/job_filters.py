@@ -65,6 +65,12 @@ DEFAULTS = {
     "workplace": {
         "allow": ["remote"],
         "onsite_cities": [],
+        # Countries where hybrid or on-site roles are fine anywhere in the
+        # country, such as ["India"]: a posting located only in "Pune" counts.
+        "onsite_countries": [],
+        # More cities a location may name without its country, as {"city": "country"},
+        # added to the built-in table of hiring hubs (CITY_COUNTRIES).
+        "city_countries": {},
     },
     "timezone": {
         "home_utc_offset": None,
@@ -76,6 +82,9 @@ DEFAULTS = {
         "currency": "USD",
         "period": "month",
         "keep_unlisted": True,
+        # A different floor for postings in a country, such as {"India": 30000},
+        # in the same currency and period; min_amount covers every other posting.
+        "floors_by_country": {},
         # Value of one unit of each currency in US dollars. Approximate: edit
         # them to today's rates. Conversion between any two goes through USD.
         "rates_to_usd": {
@@ -184,6 +193,14 @@ def validate(config: dict) -> list[str]:
     workplace = config.get("workplace", {})
     _list_of(workplace.get("allow"), ("remote", "hybrid", "onsite"), "workplace.allow", errors)
     _list_of(workplace.get("onsite_cities"), None, "workplace.onsite_cities", errors)
+    _list_of(workplace.get("onsite_countries"), None, "workplace.onsite_countries", errors)
+    cities = workplace.get("city_countries")
+    if not isinstance(cities, dict) or not all(
+            isinstance(k, str) and k.strip() and isinstance(v, str) and v.strip() for k, v in cities.items()):
+        errors.append('workplace.city_countries must map city names to country names, like {"Mysuru": "India"}')
+    for name in workplace.get("onsite_countries") or [] if isinstance(workplace.get("onsite_countries"), list) else []:
+        if isinstance(name, str) and canonical_country(name) in REGIONS:
+            errors.append(f"workplace.onsite_countries takes countries, not regions like {name!r}")
     tz = config.get("timezone", {})
     offset = tz.get("home_utc_offset")
     if offset is not None and (isinstance(offset, bool) or not isinstance(offset, (int, float)) or not -12 <= offset <= 14):
@@ -196,6 +213,20 @@ def validate(config: dict) -> list[str]:
     _num_or_none(tz.get("min_overlap_hours"), "timezone.min_overlap_hours", errors)
     pay = config.get("pay", {})
     _num_or_none(pay.get("min_amount"), "pay.min_amount", errors)
+    floors = pay.get("floors_by_country")
+    if not isinstance(floors, dict) or not all(
+            isinstance(k, str) and k.strip() and isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0
+            for k, v in floors.items()):
+        errors.append('pay.floors_by_country must map country names to numbers of 0 or more, like {"India": 30000}')
+    elif floors:
+        seen: dict = {}
+        for name in floors:
+            country = canonical_country(name)
+            if country in REGIONS:
+                errors.append(f"pay.floors_by_country takes countries, not regions like {name!r}")
+            elif country in seen:
+                errors.append(f"pay.floors_by_country names {country} twice ({seen[country]!r} and {name!r})")
+            seen[country] = name
     rates = pay.get("rates_to_usd")
     if not isinstance(rates, dict) or not all(
             isinstance(k, str) and isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0
@@ -294,6 +325,14 @@ REGIONS = {
 }
 KNOWN_COUNTRIES = set().union(*REGIONS.values()) | set(COUNTRY_ALIASES.values()) | {
     "canada", "brazil", "china", "israel", "turkey", "ukraine", "nepal", "russia"}
+# Cities a posting often gives without its country. A short list of the
+# commonest hiring hubs; any other city needs its country in the location.
+CITY_COUNTRIES = {
+    "bengaluru": "india", "bangalore": "india", "mumbai": "india", "new delhi": "india", "delhi": "india",
+    "gurugram": "india", "gurgaon": "india", "noida": "india", "hyderabad": "india", "pune": "india",
+    "chennai": "india", "kolkata": "india", "ahmedabad": "india", "jaipur": "india", "kochi": "india",
+    "indore": "india", "chandigarh": "india",
+}
 
 WORLDWIDE = re.compile(r"\b(worldwide|world-wide|anywhere|global(?:ly)?|any\s+location|any\s+country|location[- ]independent|fully\s+distributed)\b", re.I)
 REMOTE = re.compile(r"\b(remote|work\s+from\s+home|wfh|distributed\s+team|telecommute)\b", re.I)
@@ -380,6 +419,37 @@ def _place_set(phrase: str) -> tuple[set, bool]:
         if re.search(r"\b" + re.escape(country) + r"\b", phrase):
             found.add(country)
     return found, bool(found)
+
+
+def location_countries(location, extra_cities: dict | None = None) -> set:
+    """Countries a posting's location names, part by part ("Chennai or Singapore").
+
+    Region words ("APAC", "Europe") are not expanded here: a hybrid role in
+    "Singapore (APAC)" is in Singapore, not in every APAC country. A known
+    city counts for its country only in a part that names no country, so
+    "Hyderabad, Sindh, Pakistan" is not India. Short aliases ("US", "UK") count
+    only in capitals: "Join us in Pune" is not the United States.
+    `extra_cities` is the user's workplace.city_countries, added to CITY_COUNTRIES.
+    """
+    cities = dict(CITY_COUNTRIES)
+    cities.update({_text(k).lower(): canonical_country(v) for k, v in (extra_cities or {}).items() if _text(k)})
+    if not isinstance(location, str) or not location.strip():
+        return set()
+    found = set()
+    for part in re.split(r"\s+(?:or|and)\s+|[/;|&]", location):
+        lowered = part.lower()
+        named = set()
+        for alias, country in COUNTRY_ALIASES.items():
+            short = len(alias.replace(".", "")) <= 3
+            haystack, needle = (part, alias.upper()) if short else (lowered, alias)
+            if re.search(r"(?<![A-Za-z.])" + re.escape(needle) + r"(?![A-Za-z])", haystack):
+                named.add(country)
+        named |= {country for country in KNOWN_COUNTRIES if re.search(r"\b" + re.escape(country) + r"\b", lowered)}
+        if not named:
+            named = {country for city, country in cities.items()
+                     if re.search(r"\b" + re.escape(city) + r"\b", lowered)}
+        found |= named
+    return found
 
 
 def _workplace(job: dict, text: str) -> tuple[str | None, list]:
@@ -647,10 +717,13 @@ def evaluate(facts: dict, config: dict, today: date | None = None) -> dict:
     kind = facts.get("workplace")
     allow = set(config["workplace"]["allow"])
     cities = [c.lower() for c in config["workplace"]["onsite_cities"]]
+    onsite_countries = {canonical_country(c) for c in config["workplace"]["onsite_countries"]}
     location = (facts.get("location") or "").lower()
+    countries = location_countries(facts.get("location"), config["workplace"]["city_countries"])
     if kind is None:
         checks.append(("workplace", "unknown", "the posting doesn't say remote, hybrid or on-site"))
-    elif kind in allow or (kind in ("hybrid", "onsite") and any(c and c in location for c in cities)):
+    elif kind in allow or (kind in ("hybrid", "onsite") and (any(c and c in location for c in cities)
+                                                             or countries & onsite_countries)):
         checks.append(("workplace", "pass", f"{kind} is allowed"))
     else:
         checks.append(("workplace", "fail", f"{kind}, and your filters allow {', '.join(sorted(allow)) or 'nothing'}"))
@@ -680,7 +753,17 @@ def evaluate(facts: dict, config: dict, today: date | None = None) -> dict:
             checks.append(("timezone", "pass" if ok else "fail", f"{best:g}h overlap with your working hours"))
 
     pay_cfg = config["pay"]
-    if pay_cfg["min_amount"]:
+    floor, floor_place = pay_cfg["min_amount"], None
+    scope = set(facts.get("remote_scope") or [])
+    # A remote limit by region ("APAC") covers many countries; only a limit
+    # that names countries puts the posting in one of them.
+    places = countries | (scope if not scope & set(REGIONS) else set())
+    country_floors = {canonical_country(k): (k, v) for k, v in pay_cfg["floors_by_country"].items()}
+    matched = [country_floors[c] for c in sorted(places) if c in country_floors]
+    if matched:
+        # A posting that names several of your countries gets the lowest of their floors.
+        floor_place, floor = min(matched, key=lambda kv: kv[1])
+    if floor:
         pay = facts.get("pay")
         amount = None
         if isinstance(pay, dict):
@@ -701,10 +784,11 @@ def evaluate(facts: dict, config: dict, today: date | None = None) -> dict:
                 checks.append(("pay", "unknown", f"pay in {pay['currency']}, which has no rate in your filters"))
             else:
                 top = _to_period(top, pay["period"], pay_cfg["period"])
-                ok = top >= pay_cfg["min_amount"]
+                ok = top >= floor
+                where = f" for {floor_place}" if floor_place else ""
                 checks.append(("pay", "pass" if ok else "fail",
                                f"up to about {round(top):,} {pay_cfg['currency']} a {pay_cfg['period']}"
-                               f" (your floor is {pay_cfg['min_amount']:,})"))
+                               f" (your floor{where} is {floor:,})"))
 
     role = config["role"]
     if role["types"]:

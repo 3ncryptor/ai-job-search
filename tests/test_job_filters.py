@@ -172,6 +172,80 @@ class OtherFilterTests(unittest.TestCase):
                     ("posting.max_age_days=7",), ("apply.methods=email",), ("company.stages=series_b",)):
             self.assertEqual(verdict(job, *bad)["filter_verdict"], "fail", bad)
 
+    def test_onsite_countries_allow_hybrid_or_onsite_anywhere_in_that_country(self):
+        allow = ("workplace.onsite_countries=India",)
+        for location in ("Bengaluru, Karnataka, India", "Gurugram", "Bangalore", "Hyderabad, Telangana", "Pune"):
+            with self.subTest(location=location):
+                job = {"title": "SWE Intern", "location": location, "workplace_type": "hybrid"}
+                self.assertEqual(verdict(job, *allow)["filter_verdict"], "pass")
+        for location in ("Berlin, Germany", "San Francisco, CA"):
+            with self.subTest(location=location):
+                job = {"title": "SWE Intern", "location": location, "workplace_type": "onsite"}
+                self.assertEqual(verdict(job, *allow)["filter_verdict"], "fail")
+
+    def test_region_words_and_shared_city_names_do_not_put_a_job_in_your_country(self):
+        allow = ("workplace.onsite_countries=India",)
+        for location in ("Singapore (APAC)", "Tokyo, Asia", "Hyderabad, Sindh, Pakistan"):
+            with self.subTest(location=location):
+                job = {"title": "SWE Intern", "location": location, "workplace_type": "hybrid"}
+                self.assertEqual(verdict(job, *allow)["filter_verdict"], "fail")
+        self.assertEqual(jf.location_countries("Hyderabad"), {"india"})
+        self.assertEqual(jf.location_countries("Chennai or Singapore"), {"india", "singapore"})
+        self.assertEqual(jf.location_countries("Join us in Pune"), {"india"})
+        self.assertEqual(jf.location_countries("Austin, TX, US"), {"united states"})
+        self.assertEqual(jf.location_countries("London, U.K. / Bengaluru"), {"united kingdom", "india"})
+
+    def test_your_own_cities_extend_the_built_in_table(self):
+        job = {"title": "SWE Intern", "location": "Mysuru", "workplace_type": "onsite"}
+        self.assertEqual(verdict(job, "workplace.onsite_countries=India")["filter_verdict"], "fail")
+        self.assertEqual(verdict(job, "workplace.onsite_countries=India",
+                                 'workplace.city_countries={"Mysuru": "India"}')["filter_verdict"], "pass")
+        with self.assertRaisesRegex(ValueError, "workplace.city_countries"):
+            config('workplace.city_countries={"Mysuru": 5}')
+
+    def test_onsite_countries_never_widen_remote_region_rules(self):
+        job = {"title": "Intern", "location": "Remote (US only)", "workplace_type": "remote"}
+        self.assertEqual(verdict(job, "workplace.onsite_countries=India", "region.countries=India")["filter_verdict"],
+                         "fail")
+
+    def test_a_country_floor_applies_to_postings_in_that_country(self):
+        floors = ("region.countries=India", "pay.currency=INR", "pay.min_amount=60000",
+                  'pay.floors_by_country={"India": 30000}')
+        india = {"title": "Intern", "location": "Remote - India", "workplace_type": "remote",
+                 "salary": "INR 35,000 per month"}
+        abroad = {"title": "Intern", "location": "Remote (worldwide)", "workplace_type": "remote",
+                  "salary": "INR 35,000 per month"}
+        self.assertEqual(verdict(india, *floors)["filter_verdict"], "pass")
+        result = verdict(abroad, *floors)
+        self.assertEqual(result["filter_verdict"], "fail")
+        india_reason = next(r for r in verdict(india, *floors)["filter_reasons"] if "floor" in r)
+        self.assertIn("India", india_reason)
+        apac = dict(abroad, location="Remote (APAC)")
+        self.assertEqual(verdict(apac, *floors, "region.allow_region_locked=true")["filter_verdict"], "fail")
+
+    def test_a_country_floor_works_without_a_default_floor(self):
+        floors = ("pay.currency=INR", 'pay.floors_by_country={"India": 30000}')
+        low = {"title": "Intern", "location": "Pune, India", "workplace_type": "onsite",
+               "salary": "INR 10,000 per month"}
+        self.assertEqual(verdict(low, "workplace.allow=onsite", *floors)["filter_verdict"], "fail")
+        far = {"title": "Intern", "location": "Remote (worldwide)", "workplace_type": "remote",
+               "salary": "INR 10,000 per month"}
+        self.assertEqual(verdict(far, *floors)["filter_verdict"], "pass")
+
+    def test_country_floors_are_validated(self):
+        with self.assertRaisesRegex(ValueError, "pay.floors_by_country"):
+            config('pay.floors_by_country={"India": -1}')
+        with self.assertRaisesRegex(ValueError, "pay.floors_by_country"):
+            config('pay.floors_by_country=["India"]')
+        with self.assertRaisesRegex(ValueError, "workplace.onsite_countries"):
+            config("workplace.onsite_countries=5")
+        with self.assertRaisesRegex(ValueError, "twice"):
+            config('pay.floors_by_country={"US": 8000, "USA": 5000}')
+        with self.assertRaisesRegex(ValueError, "not regions"):
+            config('pay.floors_by_country={"Europe": 2000}')
+        with self.assertRaisesRegex(ValueError, "not regions"):
+            config("workplace.onsite_countries=APAC")
+
     def test_an_internship_stated_by_the_board_counts_without_the_word_in_the_title(self):
         job = {"title": "Software Engineer", "employment_type": "internship", "location": "Remote (worldwide)"}
         self.assertEqual(verdict(job, "role.types=internship")["filter_verdict"], "pass")
