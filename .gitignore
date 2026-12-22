@@ -34,6 +34,11 @@ salary_data.json
 job_watchlist.json
 # Your skills and levels for tools/fit_score.py.
 fit_profile.json
+# Settings and run records of tools/pipeline.py.
+pipeline_settings.json
+**/job_scraper/last_run.json
+**/job_scraper/pipeline.lock
+**/job_scraper/pipeline.log
 **/job_scraper/*.md
 *_BehavioralReport.pdf
 linkedin_Profile.pdf
