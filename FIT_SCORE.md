@@ -10,7 +10,8 @@ python3 tools/fit_score.py init
 ```
 
 This copies `fit_profile.example.json` to `fit_profile.json`, which is gitignored. List
-your skills, each with a level:
+your skills, each with a level, here or on the dashboard's **Skills** page
+(`DASHBOARD.md`), which checks them, saves the file and scores your stored leads again:
 
 ```json
 {

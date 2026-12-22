@@ -1,5 +1,5 @@
 {
-  "_comment": "Settings for tools/pipeline.py, the scheduled job search. Run `python3 tools/pipeline.py init` to copy this to pipeline_settings.json (gitignored), then add your search terms. Every setting is explained in PIPELINE.md.",
+  "_comment": "Settings for tools/pipeline.py, the scheduled job search. Run `python3 tools/pipeline.py init` to copy this to pipeline_settings.json (gitignored), then add your search terms, here or on the dashboard's Search page. Every setting is explained in PIPELINE.md.",
   "queries": [],
   "jobage_days": 14,
   "company_feeds": {"enabled": true},

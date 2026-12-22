@@ -12,6 +12,10 @@ What you can do in it:
   Drafts        read tailored CVs, cover letters and email drafts, and mark
                 each approved or rejected
   Filters       change your job_filters.json and re-apply it to stored leads
+  Search        change pipeline_settings.json: search terms, sources (LinkedIn
+                on or off), fit bands, the Claude reading and the Notion sync
+  Skills        change fit_profile.json and score stored leads again
+  Companies     change job_watchlist.json, the boards the company feeds read
 
 Everything stays on this computer. The server listens on 127.0.0.1 only, never
 sends email and never submits an application. Its only network requests are to
@@ -46,6 +50,8 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import company_feeds  # noqa: E402
+import fit_score  # noqa: E402
 import job_filters  # noqa: E402
 import notion_store  # noqa: E402
 import pipeline  # noqa: E402
@@ -104,6 +110,9 @@ class Workspace:
         self.tracker = self.root / "job_search_tracker.csv"
         self.filters = self.root / "job_filters.json"
         self.marks = self.root / "job_scraper" / "review_marks.json"
+        self.pipeline_settings = self.root / "pipeline_settings.json"
+        self.fit_profile = self.root / "fit_profile.json"
+        self.watchlist = self.root / "job_watchlist.json"
         self.run_lock = self.root / "job_scraper" / "pipeline.lock"
         self.lock = threading.Lock()
         self.source = source
@@ -238,17 +247,73 @@ class Workspace:
         return found
 
     def filters_view(self) -> dict:
-        try:
-            config = job_filters.load_config(self.filters)
-            error = None
-        except ValueError as exc:
-            config, error = job_filters.DEFAULTS, str(exc)
-        return {"file_exists": self.filters.is_file(), "config": config, "error": error,
+        # A value the checks refuse still shows, so it can be fixed; an unreadable file can't be saved over.
+        doc, broken = self._read_doc(self.filters)
+        config = job_filters._deep_merge(job_filters.DEFAULTS, doc or {})
+        errors = job_filters.validate(config) if not broken else []
+        return {"file_exists": self.filters.is_file(), "config": config, "error": broken or "; ".join(errors) or None,
+                "broken": bool(broken),
                 "choices": {"role.types": list(job_filters.ROLE_TYPES), "company.stages": list(job_filters.STAGES),
                             "apply.methods": list(job_filters.APPLY_METHODS),
                             "workplace.allow": ["remote", "hybrid", "onsite"],
                             "review_when_unknown": list(job_filters.FILTER_NAMES),
                             "pay.period": list(job_filters.PERIODS), "region.mode": ["open_to_me", "anywhere"]}}
+
+    @staticmethod
+    def _read_doc(path: Path) -> tuple[dict | None, str | None]:
+        """A settings file's JSON object, or (None, None) when there is none, or (None, why) when it is broken."""
+        try:
+            doc = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return None, None
+        except (OSError, ValueError) as exc:
+            return None, f"cannot read {path.name}: {exc}"
+        return (doc, None) if isinstance(doc, dict) else (None, f"{path.name} must hold a JSON object")
+
+    def pipeline_view(self) -> dict:
+        doc, broken = self._read_doc(self.pipeline_settings)
+        config = pipeline._merge(pipeline.DEFAULT_SETTINGS, doc or {})
+        error = broken
+        if not broken:
+            try:
+                pipeline.validate_settings(config)
+            except (ValueError, TypeError, AttributeError) as exc:
+                error = str(exc)
+        config.pop("_comment", None)
+        return {"file_exists": self.pipeline_settings.is_file(), "config": config, "error": error,
+                "broken": bool(broken)}
+
+    def fit_profile_view(self) -> dict:
+        doc, broken = self._read_doc(self.fit_profile)
+        error = broken
+        if doc is not None:
+            try:
+                fit_score.validate_profile(doc)
+            except ValueError as exc:
+                error = str(exc)
+        given = doc or {}
+        raw = given.get("skills") if isinstance(given.get("skills"), list) else []
+        skills = [{"name": s.get("name", ""), "level": s.get("level", "working"), "aliases": s.get("aliases", [])}
+                  for s in raw if isinstance(s, dict)]
+        weights = given.get("weights") if isinstance(given.get("weights"), dict) else {}
+        weights = {**fit_score.DEFAULT_WEIGHTS, **weights}
+        return {"file_exists": self.fit_profile.is_file(), "config": {"skills": skills, "weights": weights},
+                "error": error, "broken": bool(broken), "choices": {"skills.level": list(fit_score.LEVELS)}}
+
+    def watchlist_view(self) -> dict:
+        doc, broken = self._read_doc(self.watchlist)
+        error = broken
+        raw = (doc or {}).get("companies", [])
+        if doc is not None:
+            try:
+                company_feeds.validate_entries(raw)
+            except ValueError as exc:
+                error = str(exc)
+        companies = [c for c in raw if isinstance(c, dict)] if isinstance(raw, list) else []
+        return {"file_exists": self.watchlist.is_file(), "config": {"companies": companies}, "error": error,
+                "broken": bool(broken),
+                "choices": {"companies.ats": list(company_feeds.ATS_NAMES),
+                            "companies.region": list(company_feeds.LEVER_REGIONS)}}
 
     def snapshot(self, fresh: bool = False) -> dict:
         source = {"kind": self.source}
@@ -258,7 +323,9 @@ class Workspace:
             if error:
                 source["error"] = error
         return {"leads": self.leads(notion), "applications": self.applications(), "drafts": self.drafts(),
-                "filters": self.filters_view(), "source": source, "today": date.today().isoformat()}
+                "filters": self.filters_view(), "pipeline": self.pipeline_view(),
+                "fit_profile": self.fit_profile_view(), "watchlist": self.watchlist_view(),
+                "source": source, "today": date.today().isoformat()}
 
     # -- writing (each one a local file change, nothing else)
     def set_decision(self, key: str, decision) -> dict:
@@ -291,6 +358,7 @@ class Workspace:
         if not isinstance(config, dict):
             raise ValueError("filters must be an object")
         merged = job_filters._deep_merge(job_filters.DEFAULTS, config)
+        self._refuse_broken(self.filters)
         with self._writing_jobs():
             job_filters.save_config(self.filters, merged)  # validates first; raises ValueError
             counts = {}
@@ -301,6 +369,86 @@ class Workspace:
                     save_state(self.state, doc)
         self._forget_notion()
         return {"saved": True, "rescreen": counts}
+
+    def _refuse_broken(self, path: Path) -> None:
+        """Never save over a settings file that can't be read: what it held would be lost."""
+        _, broken = self._read_doc(path)
+        if broken:
+            raise ValueError(f"{broken}. Fix or delete {path.name} by hand first, so nothing in it is lost.")
+
+    def save_pipeline(self, config: dict) -> dict:
+        """Write pipeline_settings.json: only what differs from the defaults, after checking it.
+
+        reading.command is not taken from the page: it runs Claude Code on a schedule, so it
+        changes only by hand in the file.
+        """
+        if not isinstance(config, dict):
+            raise ValueError("settings must be an object")
+        self._refuse_broken(self.pipeline_settings)
+        doc, _ = self._read_doc(self.pipeline_settings)
+        current = pipeline._merge(pipeline.DEFAULT_SETTINGS, doc or {})
+        config = {k: v for k, v in config.items() if k != "_comment"}
+        merged = pipeline._merge(pipeline.DEFAULT_SETTINGS, config)
+        if not isinstance(merged.get("reading"), dict) or not isinstance(current.get("reading"), dict):
+            raise ValueError("reading must be an object")
+        merged["reading"]["command"] = current["reading"].get("command")
+        pipeline.validate_settings(merged)  # raises ValueError naming every problem
+        out = _changes(merged, pipeline.DEFAULT_SETTINGS)
+        comment = (doc or {}).get("_comment") or _example_comment(self.root / "pipeline_settings.example.json")
+        with self.lock:
+            _write_json(self.pipeline_settings, {**({"_comment": comment} if comment else {}), **out})
+        return {"saved": True}
+
+    def save_fit_profile(self, profile: dict) -> dict:
+        """Write fit_profile.json after checking it, then score stored leads again."""
+        if not isinstance(profile, dict) or not isinstance(profile.get("skills"), list):
+            raise ValueError("the profile must hold a skills list")
+        skills = []
+        for item in profile["skills"]:
+            if not isinstance(item, dict):
+                raise ValueError("each skill must be an object")
+            skill = {"name": str(item.get("name") or "").strip(), "level": item.get("level", "working")}
+            aliases = item.get("aliases") or []
+            if aliases:
+                skill["aliases"] = aliases
+            skills.append(skill)
+        out = {"skills": skills}
+        weights = profile.get("weights") or {}
+        if not isinstance(weights, dict):
+            raise ValueError("weights must be an object")
+        changed = {k: v for k, v in weights.items() if fit_score.DEFAULT_WEIGHTS.get(k) != v}
+        if changed:
+            out["weights"] = changed
+        checked = fit_score.validate_profile(out)  # raises ValueError
+        self._refuse_broken(self.fit_profile)
+        doc, _ = self._read_doc(self.fit_profile)
+        comment = (doc or {}).get("_comment") or _example_comment(self.root / "fit_profile.example.json")
+        with self._writing_jobs():
+            _write_json(self.fit_profile, {**({"_comment": comment} if comment else {}), **out})
+            counts = {}
+            if self.state.is_file():
+                doc, seen = self._load_seen()
+                counts = fit_score.rescore(seen, checked)
+                if counts.get("changed"):
+                    save_state(self.state, doc)
+        self._forget_notion()
+        return {"saved": True, "rescore": counts}
+
+    def save_watchlist(self, companies) -> dict:
+        if not isinstance(companies, list):
+            raise ValueError("companies must be a list")
+        # The page offers a region on every row; it means something only for a Lever board.
+        companies = [{k: v for k, v in c.items() if k != "region" or c.get("ats") == "lever"} if isinstance(c, dict)
+                     else c for c in companies]
+        entries = company_feeds.validate_entries(companies)  # raises ValueError
+        self._refuse_broken(self.watchlist)
+        doc, _ = self._read_doc(self.watchlist)
+        comment = (doc or {}).get("_comment") or _example_comment(self.root / "job_watchlist.example.json")
+        # A board's region matters only on Lever, so the others keep the file's own shape.
+        out = [e if e["ats"] == "lever" else {k: v for k, v in e.items() if k != "region"} for e in entries]
+        with self.lock:
+            _write_json(self.watchlist, {**({"_comment": comment} if comment else {}), "companies": out})
+        return {"saved": True, "companies": len(out)}
 
     def set_mark(self, rel: str, mark) -> dict:
         if mark is not None and mark not in MARKS:
@@ -313,16 +461,7 @@ class Workspace:
                 marks.pop(rel, None)
             else:
                 marks[rel] = {"mark": mark, "date": date.today().isoformat()}
-            self.marks.parent.mkdir(parents=True, exist_ok=True)
-            fd, tmp = tempfile.mkstemp(dir=str(self.marks.parent), prefix=".review_marks.", suffix=".tmp")
-            try:
-                with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                    json.dump(marks, fh, indent=2, ensure_ascii=False)
-                    fh.write("\n")
-                os.replace(tmp, self.marks)
-            except BaseException:
-                Path(tmp).unlink(missing_ok=True)
-                raise
+            _write_json(self.marks, marks)
         return {"path": rel, "mark": mark}
 
     def safe_file(self, rel: str) -> Path | None:
@@ -339,6 +478,42 @@ class Workspace:
         except ValueError:
             return None
         return path
+
+
+def _write_json(path: Path, data) -> None:
+    """Atomic replace, so a crash never leaves half a file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.stem}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(data, fh, indent=2, ensure_ascii=False)
+            fh.write("\n")
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+def _changes(value: dict, default: dict) -> dict:
+    """What in `value` differs from `default`; nested objects compare key by key."""
+    out = {}
+    for key, item in value.items():
+        base = default.get(key)
+        if isinstance(item, dict) and isinstance(base, dict):
+            nested = _changes(item, base)
+            if nested:
+                out[key] = nested
+        elif key not in default or item != base:
+            out[key] = item
+    return out
+
+
+def _example_comment(path: Path) -> str | None:
+    try:
+        comment = json.loads(path.read_text(encoding="utf-8")).get("_comment")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return comment if isinstance(comment, str) else None
 
 
 def make_handler(ws: Workspace, token: str, port_ref: dict):
@@ -452,14 +627,22 @@ def make_handler(ws: Workspace, token: str, port_ref: dict):
                     result = ws.save_filters(data.get("filters"))
                 elif path == "/api/drafts/mark":
                     result = ws.set_mark(data.get("path"), data.get("mark"))
+                elif path == "/api/settings/pipeline":
+                    result = ws.save_pipeline(data.get("settings"))
+                elif path == "/api/settings/fit-profile":
+                    result = ws.save_fit_profile(data.get("profile"))
+                elif path == "/api/settings/watchlist":
+                    result = ws.save_watchlist(data.get("companies"))
                 else:
                     return self._error(HTTPStatus.NOT_FOUND, "not found")
             except LookupError as exc:
                 return self._error(HTTPStatus.NOT_FOUND, str(exc).strip("'"))
             except Busy as exc:
                 return self._error(HTTPStatus.CONFLICT, str(exc))
-            except (ValueError, UnicodeDecodeError) as exc:
+            except (ValueError, TypeError, UnicodeDecodeError) as exc:
                 return self._error(HTTPStatus.BAD_REQUEST, str(exc))
+            except OSError as exc:
+                return self._error(HTTPStatus.INTERNAL_SERVER_ERROR, f"could not write the file: {exc.strerror or exc}")
             return self._json(HTTPStatus.OK, result)
 
     return Handler

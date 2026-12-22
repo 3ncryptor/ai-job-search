@@ -25,7 +25,7 @@ python3 tools/company_feeds.py init
 ```
 
 This copies `job_watchlist.example.json` to `job_watchlist.json`, which is gitignored.
-Add one entry per company:
+Add one entry per company, here or on the dashboard's **Companies** page (`DASHBOARD.md`):
 
 ```json
 {
@@ -95,5 +95,6 @@ For Greenhouse it adds the pay range, which the board gives only per posting. Er
   own host for Lever and Ashby); anything else is dropped or replaced by the posting's page on
   the board, because a later `detail` call and the reader both use them. Titles, locations and
   teams are capped at 300 characters.
-- It writes nothing except `job_watchlist.json` on `init`, and only when that file
+- It writes nothing except `job_watchlist.json` on `init` (the dashboard's Companies page also
+  writes it, when you save), and only when that file
   doesn't exist yet.
