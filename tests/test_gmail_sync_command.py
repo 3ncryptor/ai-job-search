@@ -77,5 +77,36 @@ class TestCompanyRunKeepsOtherCompaniesMail(unittest.TestCase):
         self.assertIn("leave `last_sync` unchanged", " ".join(self.company_rules))
 
 
+class TestCompanyRunNeverWritesAnAmbiguousMatch(unittest.TestCase):
+    """Step 8 keeping an ambiguous message out of state is not enough: by
+    then Step 5 has already proposed it, because on `/gmail-sync acme` it
+    compares each message only with Acme. A message that names Acme and
+    another tracked company must be set aside in Step 5, before anything is
+    proposed or written, as a full run would. Writing it and leaving its ID
+    unstored would also let the next full run propose it a second time.
+    """
+
+    def setUp(self):
+        self.text = GMAIL_SYNC.read_text(encoding="utf-8")
+
+    def _step(self, heading):
+        return self.text.split(heading, 1)[1].split("\n---", 1)[0]
+
+    def test_step_2_keeps_the_unfiltered_set(self):
+        step_2 = self._step("## Step 2: Load State")
+        self.assertIn("keep the unfiltered set", step_2)
+
+    def test_step_5_checks_company_run_matches_against_the_unfiltered_set(self):
+        step_5 = self._step("## Step 5: Classify Each Unprocessed Message")
+        company_rules = [p for p in step_5.split("\n\n") if "company run" in p]
+        self.assertEqual(len(company_rules), 1)
+        self.assertIn("unfiltered set", company_rules[0])
+        self.assertIn("propose nothing", company_rules[0])
+
+    def test_step_6_does_not_call_filtered_out_mail_unmatched(self):
+        step_6 = self._step("## Step 6: Present Proposed Updates")
+        self.assertIn("Left for the next full sync", step_6)
+
+
 if __name__ == "__main__":
     unittest.main()
