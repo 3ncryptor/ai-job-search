@@ -1,0 +1,3 @@
+# Fork-local .gitignore negations (see LOCAL_NEGATIONS_FILE in tools/security_guards.py).
+# The dashboard's app icons are code, not personal photos.
+!tools/dashboard/icon-*.png

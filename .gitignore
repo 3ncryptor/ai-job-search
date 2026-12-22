@@ -54,6 +54,8 @@ linkedin_Profile.pdf
 *.jpeg
 *.png
 !cover_letters/OpenFonts/fonts/**
+# The dashboard's app icons are part of the code.
+!tools/dashboard/icon-*.png
 
 # OS files
 .DS_Store

@@ -1254,6 +1254,8 @@ function route() {
 }
 
 window.addEventListener("hashchange", route);
+// Installable as an app (127.0.0.1 counts as secure; a phone needs HTTPS, see DASHBOARD.md).
+if (navigator.serviceWorker) navigator.serviceWorker.register("/sw.js").catch(() => {});
 window.addEventListener("beforeunload", (e) => { if (ui.dirty) e.preventDefault(); });
 window.addEventListener("focus", () => { if (!SETTINGS_VIEWS.has(ui.view) && !ui.overlay) load(); });
 route();
