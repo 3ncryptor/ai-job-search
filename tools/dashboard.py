@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """A local, interactive dashboard for the job search: one command, no installs.
 
-    python3 tools/dashboard.py            # then open http://127.0.0.1:8765
-    python3 tools/dashboard.py --open     # and open it in your browser
+    python3 tools/dashboard.py                    # then open http://127.0.0.1:8765
+    python3 tools/dashboard.py --open             # and open it in your browser
+    python3 tools/dashboard.py --source notion    # jobs from your Notion database
 
 What you can do in it:
   Leads         browse what /scrape found (job_scraper/seen_jobs.json) with
@@ -12,10 +13,14 @@ What you can do in it:
                 each approved or rejected
   Filters       change your job_filters.json and re-apply it to stored leads
 
-Everything stays on this computer. The server listens on 127.0.0.1 only, makes
-no network requests, never sends email and never submits an application. A
+Everything stays on this computer. The server listens on 127.0.0.1 only, never
+sends email and never submits an application. Its only network requests are to
+api.notion.com, and only with --source notion (see NOTION_STORE.md): the jobs are
+read from your Notion database, joined with seen_jobs.json, which stays the copy
+used when Notion is out of reach. The Notion token stays in the server. A
 shortlist, skip or approve is a mark in a local file, nothing more:
-  shortlist / skip   `user_decision` on the entry in seen_jobs.json
+  shortlist / skip   `user_decision` on the entry in seen_jobs.json, and with
+                     --source notion its row's Decision too
                      (/rank ranks shortlisted jobs first and leaves skipped ones out)
   approve / reject   job_scraper/review_marks.json (gitignored)
 
@@ -23,6 +28,7 @@ Stdlib only (http.server). Static files are in tools/dashboard/.
 """
 
 import argparse
+import contextlib
 import csv
 import json
 import os
@@ -31,15 +37,18 @@ import secrets
 import sys
 import tempfile
 import threading
+import time
 import webbrowser
 from datetime import date, datetime, timezone
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import job_filters  # noqa: E402
+import notion_store  # noqa: E402
+import pipeline  # noqa: E402
 from rank_state import save_state  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -47,6 +56,14 @@ STATIC = Path(__file__).resolve().parent / "dashboard"
 DEFAULT_PORT = 8765
 MAX_BODY = 256 * 1024
 DECISIONS = ("shortlist", "skip")
+SOURCES = ("local", "notion")
+NOTION_CACHE_SECONDS = 30  # the page reloads on focus; Notion allows about three requests a second
+NOTION_MIN_GAP = 5  # seconds between two reads, even when the page asks for fresh data
+NOTION_TIMEOUT = 8  # one try, so a slow Notion never holds the page, or the lock a decision takes
+# What a Notion row decides for a lead; the rest (filter notes, pay facts, strengths) is only local.
+NOTION_FIELDS = ("title", "company", "url", "location", "status", "fit", "fit_score", "fit_basis", "fit_matched",
+                 "fit_missing", "rank_score", "rank_verdict", "deadline", "posted_date", "first_seen",
+                 "filter_verdict", "remote_label", "user_decision", "portal", "salary")
 MARKS = ("approved", "rejected")
 TRACKER_FIELDS = ["date", "company", "sector", "role", "role_type", "channel", "status", "contact_person",
                   "fit_rating", "notes", "cv_file", "cover_letter_file", "source", "deadline"]
@@ -72,16 +89,69 @@ FILE_CSP = "default-src 'none'; frame-ancestors 'self'"
 TEXT_CSP = FILE_CSP + "; sandbox"
 
 
+class Busy(Exception):
+    """A pipeline run or a Notion sync is changing seen_jobs.json right now."""
+
+
 class Workspace:
     """The files the dashboard reads and writes, rooted at one repo checkout."""
 
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, source: str = "local", make_store=None):
+        if source not in SOURCES:
+            raise ValueError(f"source must be one of {SOURCES}")
         self.root = root.resolve()
         self.state = self.root / "job_scraper" / "seen_jobs.json"
         self.tracker = self.root / "job_search_tracker.csv"
         self.filters = self.root / "job_filters.json"
         self.marks = self.root / "job_scraper" / "review_marks.json"
+        self.run_lock = self.root / "job_scraper" / "pipeline.lock"
         self.lock = threading.Lock()
+        self.source = source
+        self._make_store = make_store or self._notion_store
+        self._notion = (None, None, None)  # (read at, jobs by key, error)
+        self._notion_lock = threading.Lock()
+        self._notion_generation = 0  # moves on each write, so a read started before it isn't kept
+
+    def _notion_store(self):
+        token = notion_store.find_token(self.root / ".env")
+        if not token:
+            raise ValueError(f"no Notion token: {notion_store.TOKEN_HELP}")
+        api = notion_store.NotionApi(token, timeout=NOTION_TIMEOUT, attempts=1)
+        return notion_store.NotionStore(api, state=self.state,
+                                        sync_state=self.root / "job_scraper" / "notion_store.json")
+
+    @contextlib.contextmanager
+    def _writing_jobs(self):
+        """Both locks: this server's threads, and the one a pipeline run or a Notion sync holds."""
+        with self.lock:
+            try:
+                with pipeline.RunLock(self.run_lock):
+                    yield
+            except pipeline.Busy:
+                raise Busy("a scheduled run or a Notion sync is updating your jobs; try again in a minute") from None
+
+    def notion_jobs(self, fresh: bool = False) -> tuple[dict | None, str | None]:
+        """The jobs as Notion has them, by key, or (None, why not). Kept for a short while."""
+        with self._notion_lock:
+            read_at, jobs, error = self._notion
+            generation = self._notion_generation
+        if read_at is not None:
+            age = time.monotonic() - read_at
+            if age < NOTION_MIN_GAP or (not fresh and age < NOTION_CACHE_SECONDS):
+                return jobs, error
+        try:
+            jobs, error = self._make_store().view(), None
+        except (ValueError, notion_store.NotionError, OSError) as exc:
+            jobs, error = None, str(exc)[:300]
+        with self._notion_lock:
+            if generation == self._notion_generation:
+                self._notion = (time.monotonic(), jobs, error)
+        return jobs, error
+
+    def _forget_notion(self) -> None:
+        with self._notion_lock:
+            self._notion = (None, None, None)
+            self._notion_generation += 1
 
     # -- reading
     def _load_seen(self) -> tuple[dict, dict]:
@@ -93,23 +163,31 @@ class Workspace:
             raise ValueError("seen_jobs.json holds no job entries")
         return doc, seen
 
-    def leads(self) -> list[dict]:
+    def leads(self, notion: dict | None = None) -> list[dict]:
+        """Every lead in seen_jobs.json; with `notion` (jobs by key), Notion's values win and
+        rows only Notion has are added."""
         _, seen = self._load_seen()
-        out = []
+        out = {}
         for key, entry in seen.items():
             if not isinstance(entry, dict):
                 continue
             facts = entry.get("filter_facts") if isinstance(entry.get("filter_facts"), dict) else {}
-            out.append({
+            out[key] = {
                 "key": key,
                 **{f: entry.get(f) for f in (
-                    "title", "company", "url", "location", "status", "fit", "rank_score", "rank_verdict",
-                    "deadline", "posted_date", "first_seen", "employment_type", "filter_verdict",
-                    "remote_label", "filter_reasons", "strengths", "gaps", "user_decision", "portal")},
+                    "title", "company", "url", "location", "status", "fit", "fit_score", "fit_basis",
+                    "fit_matched", "fit_missing", "rank_score", "rank_verdict", "deadline", "posted_date",
+                    "first_seen", "employment_type", "filter_verdict", "remote_label", "filter_reasons",
+                    "strengths", "gaps", "user_decision", "portal", "salary")},
                 "pay": facts.get("pay"),
                 "role_type": facts.get("role_type"),
-            })
-        return out
+            }
+        for key, job in (notion or {}).items():
+            # A row only Notion has: decide it there, since there's no local entry to write.
+            lead = out.setdefault(key, {"key": key, "pay": None, "role_type": None, "only_in_notion": True})
+            lead.update({f: job.get(f) for f in NOTION_FIELDS})
+            lead["notion_url"] = job.get("page_url")
+        return list(out.values())
 
     def applications(self) -> list[dict]:
         if not self.tracker.is_file():
@@ -172,15 +250,22 @@ class Workspace:
                             "review_when_unknown": list(job_filters.FILTER_NAMES),
                             "pay.period": list(job_filters.PERIODS), "region.mode": ["open_to_me", "anywhere"]}}
 
-    def snapshot(self) -> dict:
-        return {"leads": self.leads(), "applications": self.applications(), "drafts": self.drafts(),
-                "filters": self.filters_view(), "today": date.today().isoformat()}
+    def snapshot(self, fresh: bool = False) -> dict:
+        source = {"kind": self.source}
+        notion = None
+        if self.source == "notion":
+            notion, error = self.notion_jobs(fresh)
+            if error:
+                source["error"] = error
+        return {"leads": self.leads(notion), "applications": self.applications(), "drafts": self.drafts(),
+                "filters": self.filters_view(), "source": source, "today": date.today().isoformat()}
 
     # -- writing (each one a local file change, nothing else)
     def set_decision(self, key: str, decision) -> dict:
         if decision is not None and decision not in DECISIONS:
             raise ValueError("decision must be shortlist, skip or null")
-        with self.lock:
+        result = {"key": key, "user_decision": decision}
+        with self._writing_jobs():
             doc, seen = self._load_seen()
             entry = seen.get(key)
             if not isinstance(entry, dict):
@@ -192,13 +277,21 @@ class Workspace:
                 entry["user_decision"] = decision
                 entry["user_decision_date"] = date.today().isoformat()
             save_state(self.state, doc)
-        return {"key": key, "user_decision": decision}
+            if self.source == "notion":
+                # Saved here either way; a row Notion can't take now gets it on the next sync.
+                try:
+                    if not self._make_store().set_decision(key, decision):
+                        result["notion_pending"] = True  # no row yet; the next sync adds it with this
+                except (ValueError, notion_store.NotionError, OSError) as exc:
+                    result["notion_error"] = str(exc)[:300]
+                self._forget_notion()
+        return result
 
     def save_filters(self, config: dict) -> dict:
         if not isinstance(config, dict):
             raise ValueError("filters must be an object")
         merged = job_filters._deep_merge(job_filters.DEFAULTS, config)
-        with self.lock:
+        with self._writing_jobs():
             job_filters.save_config(self.filters, merged)  # validates first; raises ValueError
             counts = {}
             if self.state.is_file():
@@ -206,6 +299,7 @@ class Workspace:
                 counts = job_filters.rescreen(seen, merged)
                 if counts.get("changed"):
                     save_state(self.state, doc)
+        self._forget_notion()
         return {"saved": True, "rescreen": counts}
 
     def set_mark(self, rel: str, mark) -> dict:
@@ -314,8 +408,11 @@ def make_handler(ws: Workspace, token: str, port_ref: dict):
                     body = body.replace(b"__TOKEN__", token.encode("ascii"))
                 return self._send(HTTPStatus.OK, body, ctype)
             if path == "/api/state":
+                # Fresh data reads Notion now, so only the page itself, which carries the token, may ask.
+                fresh = ("1" in parse_qs(urlsplit(self.path).query).get("fresh", [])
+                         and secrets.compare_digest(self.headers.get("X-Dashboard-Token") or "", token))
                 try:
-                    return self._json(HTTPStatus.OK, ws.snapshot())
+                    return self._json(HTTPStatus.OK, ws.snapshot(fresh=fresh))
                 except (ValueError, OSError, json.JSONDecodeError) as exc:
                     return self._error(HTTPStatus.INTERNAL_SERVER_ERROR, f"could not read your files: {exc}")
             if path.startswith("/files/"):
@@ -359,6 +456,8 @@ def make_handler(ws: Workspace, token: str, port_ref: dict):
                     return self._error(HTTPStatus.NOT_FOUND, "not found")
             except LookupError as exc:
                 return self._error(HTTPStatus.NOT_FOUND, str(exc).strip("'"))
+            except Busy as exc:
+                return self._error(HTTPStatus.CONFLICT, str(exc))
             except (ValueError, UnicodeDecodeError) as exc:
                 return self._error(HTTPStatus.BAD_REQUEST, str(exc))
             return self._json(HTTPStatus.OK, result)
@@ -366,11 +465,12 @@ def make_handler(ws: Workspace, token: str, port_ref: dict):
     return Handler
 
 
-def serve(root: Path, port: int, host: str = "127.0.0.1"):
+def serve(root: Path, port: int, host: str = "127.0.0.1", source: str = "local", make_store=None):
     """Build the server (not started). Returns (server, token)."""
     token = secrets.token_urlsafe(24)
     port_ref = {"port": port}
-    server = ThreadingHTTPServer((host, port), make_handler(Workspace(root), token, port_ref))
+    ws = Workspace(root, source=source, make_store=make_store)
+    server = ThreadingHTTPServer((host, port), make_handler(ws, token, port_ref))
     port_ref["port"] = server.server_address[1]
     return server, token
 
@@ -382,10 +482,12 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
     parser.add_argument("--open", action="store_true", help="open the dashboard in your browser")
+    parser.add_argument("--source", choices=SOURCES, default="local",
+                        help="where jobs come from: seen_jobs.json (local) or your Notion database (notion)")
     parser.add_argument("--root", type=Path, default=ROOT, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     try:
-        server, _ = serve(args.root, args.port)
+        server, _ = serve(args.root, args.port, source=args.source)
     except OSError as exc:
         print(f"dashboard: cannot listen on 127.0.0.1:{args.port} ({exc.strerror}); try --port {args.port + 1}",
               file=sys.stderr)

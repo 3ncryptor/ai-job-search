@@ -284,7 +284,7 @@ List your skills and levels in `fit_profile.json` (`python3 tools/fit_score.py i
 
 ### The dashboard
 
-`python3 tools/dashboard.py --open` starts a small local page at http://127.0.0.1:8765 where you can browse what `/scrape` found with your filters' verdicts, shortlist or skip leads (`/rank` puts shortlisted jobs first and leaves skipped ones out), read your applications, preview tailored CVs, cover letters and email drafts side by side and mark each approved or rejected, and change your filters. It needs nothing installed beyond Python, listens on your own computer only, and never sends email or submits an application: every button only changes a file in this folder. Details in [DASHBOARD.md](DASHBOARD.md).
+`python3 tools/dashboard.py --open` starts a small local page at http://127.0.0.1:8765 where you can browse what `/scrape` found with your filters' verdicts, shortlist or skip leads (`/rank` puts shortlisted jobs first and leaves skipped ones out), read your applications, preview tailored CVs, cover letters and email drafts side by side and mark each approved or rejected, and change your filters. It needs nothing installed beyond Python, listens on your own computer only, and never sends email or submits an application: every button only changes a file in this folder. With `--source notion` it reads the jobs from your Notion database instead and writes your shortlist or skip there too. Details in [DASHBOARD.md](DASHBOARD.md).
 
 ### Updating your search queries
 

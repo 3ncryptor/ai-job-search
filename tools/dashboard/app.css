@@ -187,6 +187,19 @@ kbd {
 .prio.pnone { align-items: center; }
 .prio.pnone i { height: 1.5px; }
 
+/* skills match meter, from the fit score */
+.fit { display: inline-flex; align-items: center; gap: 5px; flex: none; width: 46px; }
+.fit-bar { position: relative; width: 24px; height: 4px; border-radius: 2px; background: var(--line-strong); overflow: hidden; }
+.fit-bar i { position: absolute; inset: 0 auto 0 0; background: var(--muted); }
+.fit.hi .fit-bar i { background: var(--good); }
+.fit.mid .fit-bar i { background: var(--warn); }
+.fit-n { font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+select.mini {
+  height: 28px; padding: 0 6px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--bg); color: var(--text); font: inherit; font-size: 12.5px;
+}
+.warn-text { color: var(--warn); }
+
 /* status icons, drawn in CSS */
 .st {
   --c: var(--muted);
@@ -344,6 +357,7 @@ kbd {
   .nav-item { flex: none; }
   .main { margin: 0 8px 8px; }
   .search { width: 150px; }
+  select.mini { max-width: 120px; }
   .r-meta, .row .prio { display: none; }
   .detail { flex: 1 1 auto; border-left: 0; }
   .split .detail { display: none; }
