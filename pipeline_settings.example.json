@@ -1,0 +1,20 @@
+{
+  "_comment": "Settings for tools/pipeline.py, the scheduled job search. Run `python3 tools/pipeline.py init` to copy this to pipeline_settings.json (gitignored), then add your search terms. Every setting is explained in PIPELINE.md.",
+  "queries": [],
+  "jobage_days": 14,
+  "company_feeds": {"enabled": true},
+  "portals": {
+    "himalayas-search": {"enabled": true, "searches": [{"type": "Intern"}]},
+    "linkedin-search": {"enabled": false, "searches": [{"location": "Remote"}]}
+  },
+  "limit_per_search": 20,
+  "max_details_per_run": 30,
+  "fit_bands": {"high": 70, "medium": 40},
+  "reading": {
+    "enabled": false,
+    "min_fit_score": 0,
+    "max_per_run": 15,
+    "timeout_seconds": 180,
+    "command": ["claude", "-p", "--output-format", "text", "--max-turns", "1"]
+  }
+}
