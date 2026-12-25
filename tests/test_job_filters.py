@@ -120,6 +120,15 @@ class PayTests(unittest.TestCase):
         self.assertEqual(self.facts("Rate: $40/hour")["period"], "hour")
         self.assertEqual(self.facts("", salary="6 LPA"), {"min": 600000, "max": 600000, "currency": "INR", "period": "year"})
 
+    def test_lpa_stays_yearly_next_to_the_word_stipend(self):
+        # LPA means lakh per annum. A "stipend" note after it must not turn it into lakh a month,
+        # or a 1-2 lakh a year internship would clear a 50,000 a month floor.
+        yearly = {"min": 100000, "max": 200000, "currency": "INR", "period": "year"}
+        self.assertEqual(self.facts("", salary="₹1 - 2 LPA (stipend to be confirmed)"), yearly)
+        self.assertEqual(self.facts("Stipend: 1-2 LPA"), yearly)
+        # A lakh figure said to be monthly stays monthly.
+        self.assertEqual(self.facts("", salary="Rs 1 - 2 lakh per month")["period"], "month")
+
     def test_funding_figures_are_not_pay(self):
         self.assertIsNone(self.facts("We raised $10M in our seed round."))
 

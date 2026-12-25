@@ -541,10 +541,12 @@ def _pay(job: dict, text: str) -> dict | None:
                 period = "year"
                 if code == "lpa" and not mult and high < 1_000:  # "6 LPA" is six lakh a year
                     low, high = low * 100_000, high * 100_000
-            for name, pattern in PERIOD_WORDS:
-                if re.search(pattern, tail, re.I):
-                    period = name
-                    break
+            else:
+                # LPA already says per year, so a word after it ("stipend to be confirmed") can't change that.
+                for name, pattern in PERIOD_WORDS:
+                    if re.search(pattern, tail, re.I):
+                        period = name
+                        break
             if period is None:
                 if needs_context:
                     continue
