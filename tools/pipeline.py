@@ -17,6 +17,17 @@ where it can:
                and nice-to-have skills (`claude -p`, your own sign-in, no API
                key), which turns the fit score's basis to "jd"
 
+Optional and off by default, also through `claude -p`:
+
+  web search   a source next to the feeds and portals: Claude Code searches
+               the web with your search terms and filters (tools/web_search.py),
+               as `/scrape` does for boards without a portal CLI, so postings on
+               company career pages reach the run too
+  ranking      after the store and readings: Claude Code scores the new jobs
+               that passed your filters on /rank's four dimensions and gates
+               (tools/auto_rank.py), best keyword match first, and
+               `rank_state.py apply` stores the scores exactly as /rank does
+
 Every setting lives in pipeline_settings.json (copied from
 pipeline_settings.example.json, gitignored): the search terms, which sources
 run and with which portal flags, how many details and readings a run may do,
@@ -35,6 +46,7 @@ Stdlib only.
 
 import argparse
 import contextlib
+import functools
 import io
 import json
 import os
@@ -48,10 +60,13 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import auto_rank  # noqa: E402
 import company_feeds  # noqa: E402
 import fit_score  # noqa: E402
+import job_filters  # noqa: E402
 import notion_store  # noqa: E402
 import scrape_state  # noqa: E402
+import web_search  # noqa: E402
 from job_key import make_key  # noqa: E402
 from rank_state import load_state, save_state, tracker_pairs  # noqa: E402
 
@@ -65,6 +80,11 @@ EXAMPLE = ROOT / "pipeline_settings.example.json"
 # without them.
 CLAUDE_HARDENING = ["--strict-mcp-config", "--disallowedTools",
                     "Bash Edit Write MultiEdit NotebookEdit Read Glob Grep WebFetch WebSearch Task TodoWrite"]
+# The web search may use the web and nothing else: no shell, no files, no MCP servers.
+SEARCH_HARDENING = ["--strict-mcp-config", "--allowedTools", "WebSearch WebFetch", "--disallowedTools",
+                    "Bash Edit Write MultiEdit NotebookEdit Read Glob Grep Task TodoWrite"]
+# Each step that starts Claude Code: its settings block and the flags added to its command.
+CLAUDE_STEPS = {"reading": CLAUDE_HARDENING, "web_search": SEARCH_HARDENING, "ranking": CLAUDE_HARDENING}
 FORBIDDEN_COMMAND_FLAGS = ("dangerously", "permission", "allowedtools", "add-dir", "mcp-config", "settings")
 PORTAL_TIMEOUT = 120
 PORTAL_NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
@@ -105,6 +125,23 @@ DEFAULT_SETTINGS = {
         "timeout_seconds": 180,
         "command": ["claude", "-p", "--output-format", "text", "--max-turns", "1"],
     },
+    # Claude Code searches the web as one more source (tools/web_search.py). It runs once a run,
+    # with many turns, so it is off until the user turns it on.
+    "web_search": {
+        "enabled": False,
+        "max_results": 20,
+        "timeout_seconds": 600,
+        "command": ["claude", "-p", "--output-format", "text", "--max-turns", "40"],
+    },
+    # Claude Code ranks new jobs that passed your filters, as /rank does (tools/auto_rank.py):
+    # one call per job, best keyword match first, at most max_per_run a run.
+    "ranking": {
+        "enabled": False,
+        "min_fit_score": 0,
+        "max_per_run": 10,
+        "timeout_seconds": 180,
+        "command": ["claude", "-p", "--output-format", "text", "--max-turns", "1"],
+    },
     # Push to the Notion database after each run (tools/notion_store.py; needs NOTION_TOKEN and setup).
     "notion": {"enabled": False, "include_failed": False},
 }
@@ -128,6 +165,7 @@ class Paths:
     last_run: Path = ROOT / "job_scraper" / "last_run.json"
     lock: Path = LOCK
     portals: Path = ROOT / ".agents" / "skills"
+    rubric: Path = auto_rank.RUBRIC
 
 
 # --------------------------------------------------------------------------- settings
@@ -141,13 +179,24 @@ def _flag_value(value) -> bool:
     return isinstance(value, str) and 0 < len(value) <= 100 and not value.startswith("-") and "\n" not in value
 
 
+def _check_command(command, name, errors) -> None:
+    # The command runs on a schedule with nobody watching, so it may only be Claude Code,
+    # and only with the tools the code gives it.
+    if (not isinstance(command, list) or not command or len(command) > 16
+            or not all(isinstance(c, str) and c and "\n" not in c for c in command)
+            or Path(command[0]).name not in ("claude", "claude.exe")):
+        errors.append(f"{name} must be a list starting with the claude command")
+    elif any(word in c.lower() for c in command[1:] for word in FORBIDDEN_COMMAND_FLAGS):
+        errors.append(f"{name} may not change Claude Code's permissions, tools or settings")
+
+
 def validate_settings(doc) -> dict:
     """The settings, checked. Raises ValueError naming every problem."""
     if not isinstance(doc, dict):
         raise ValueError("pipeline settings must be a JSON object")
     errors = []
     known = {"_comment", "queries", "jobage_days", "company_feeds", "portals", "limit_per_search",
-             "max_details_per_run", "fit_bands", "reading", "notion"}
+             "max_details_per_run", "fit_bands", "reading", "web_search", "ranking", "notion"}
     if set(doc) - known:
         errors.append(f"unknown setting(s): {sorted(set(doc) - known)}")
     queries = doc.get("queries")
@@ -210,14 +259,26 @@ def validate_settings(doc) -> dict:
     _int(reading.get("min_fit_score"), "reading.min_fit_score", 0, 100, errors)
     _int(reading.get("max_per_run"), "reading.max_per_run", 0, 200, errors)
     _int(reading.get("timeout_seconds"), "reading.timeout_seconds", 10, 900, errors)
-    command = reading.get("command")
-    # The command runs on a schedule with nobody watching, so it may only be Claude Code.
-    if (not isinstance(command, list) or not command or len(command) > 16
-            or not all(isinstance(c, str) and c and "\n" not in c for c in command)
-            or Path(command[0]).name not in ("claude", "claude.exe")):
-        errors.append("reading.command must be a list starting with the claude command")
-    elif any(word in c.lower() for c in command[1:] for word in FORBIDDEN_COMMAND_FLAGS):
-        errors.append("reading.command may not change Claude Code's permissions, tools or settings")
+    _check_command(reading.get("command"), "reading.command", errors)
+    search = doc.get("web_search")
+    if not isinstance(search, dict):
+        errors.append("web_search must be an object")
+        search = {}
+    if not isinstance(search.get("enabled"), bool):
+        errors.append("web_search.enabled must be true or false")
+    _int(search.get("max_results"), "web_search.max_results", 1, 50, errors)
+    _int(search.get("timeout_seconds"), "web_search.timeout_seconds", 30, 1800, errors)
+    _check_command(search.get("command"), "web_search.command", errors)
+    ranking = doc.get("ranking")
+    if not isinstance(ranking, dict):
+        errors.append("ranking must be an object")
+        ranking = {}
+    if not isinstance(ranking.get("enabled"), bool):
+        errors.append("ranking.enabled must be true or false")
+    _int(ranking.get("min_fit_score"), "ranking.min_fit_score", 0, 100, errors)
+    _int(ranking.get("max_per_run"), "ranking.max_per_run", 0, 100, errors)
+    _int(ranking.get("timeout_seconds"), "ranking.timeout_seconds", 10, 900, errors)
+    _check_command(ranking.get("command"), "ranking.command", errors)
     notion = doc.get("notion")
     if not isinstance(notion, dict) or not all(isinstance(notion.get(k), bool) for k in ("enabled", "include_failed")):
         errors.append("notion.enabled and notion.include_failed must be true or false")
@@ -356,6 +417,28 @@ def _feed_hits(paths, settings, feeds_search, today, errors) -> list:
     return [{**r, "portal": "company-feeds", "source": "cli"} for r in results]
 
 
+def _search_hits(paths, settings, which, search_model, errors) -> tuple[list, dict | None]:
+    """Claude Code's web search: (hits, a summary for last_run.json), or ([], None) when it's off."""
+    cfg = settings["web_search"]
+    if not cfg["enabled"]:
+        return [], None
+    if not which(cfg["command"][0]):
+        errors.append({"source": web_search.PORTAL, "error": f"{cfg['command'][0]} is not installed"})
+        return [], {"found": 0, "dropped": 0}
+    try:
+        filters = job_filters.load_config(paths.filters)
+    except ValueError as exc:  # a broken filters file also stops the store; say why here too
+        errors.append({"source": web_search.PORTAL, "error": f"job_filters.json: {exc}"})
+        return [], {"found": 0, "dropped": 0}
+    text = web_search.prompt(settings["queries"], filters, settings["jobage_days"], cfg["max_results"])
+    try:
+        hits, dropped = web_search.parse(search_model(text, settings), cfg["max_results"])
+    except (RuntimeError, ValueError) as exc:
+        errors.append({"source": web_search.PORTAL, "error": str(exc)[:300]})
+        return [], {"found": 0, "dropped": 0}
+    return hits, {"found": len(hits), "dropped": dropped}
+
+
 def _band(score, bands) -> str:
     if score is None:
         return "medium"  # nothing to compare: neither a strong nor a weak match
@@ -483,19 +566,20 @@ def store_lead(paths: Paths, lead: dict, today: date | None = None) -> dict:
         raise ValueError(str(exc).removeprefix("job 1: ")) from None
 
 
-def ask_claude(prompt: str, settings: dict) -> str:
-    """Claude Code's answer to one reading prompt. Raises RuntimeError on failure."""
-    reading = settings["reading"]
+def ask_claude(prompt: str, settings: dict, step: str = "reading") -> str:
+    """Claude Code's answer to one prompt for `step` (a key of CLAUDE_STEPS), with that step's
+    command and timeout and the tools the code allows it. Raises RuntimeError on failure."""
+    cfg = settings[step]
     with tempfile.TemporaryDirectory() as empty:
         # An empty working folder: no project instructions, settings or files to reach.
         try:
-            done = subprocess.run(reading["command"] + CLAUDE_HARDENING, input=prompt, capture_output=True,
+            done = subprocess.run(cfg["command"] + CLAUDE_STEPS[step], input=prompt, capture_output=True,
                                   text=True,
-                                  encoding="utf-8", timeout=reading["timeout_seconds"], cwd=empty)
+                                  encoding="utf-8", timeout=cfg["timeout_seconds"], cwd=empty)
         except subprocess.TimeoutExpired:
-            raise RuntimeError(f"no answer within {reading['timeout_seconds']} s") from None
+            raise RuntimeError(f"no answer within {cfg['timeout_seconds']} s") from None
         except OSError as exc:
-            raise RuntimeError(f"could not start {reading['command'][0]}: {exc}") from None
+            raise RuntimeError(f"could not start {cfg['command'][0]}: {exc}") from None
     if done.returncode != 0:
         raise RuntimeError((done.stderr or done.stdout or f"exit {done.returncode}").strip()[:300])
     return done.stdout
@@ -530,6 +614,58 @@ def _read(paths, settings, profile, added, descriptions, ask_model) -> tuple[int
     return done, errors
 
 
+def _rank(paths, settings, profile, added, descriptions, rank_model, today) -> tuple[int, list]:
+    """Claude scores this run's new jobs that passed your filters; rank_state.py stores the scores."""
+    cfg = settings["ranking"]
+    if not cfg["enabled"] or not added or not cfg["max_per_run"]:
+        return 0, []
+    try:
+        filters = job_filters.load_config(paths.filters)
+    except ValueError as exc:
+        return 0, [{"error": f"job_filters.json: {exc}"}]
+    _, seen = load_state(paths.state)
+    picked = []
+    for key in added:
+        entry = seen.get(key)
+        if (not isinstance(entry, dict) or entry.get("filter_verdict") not in ("pass", "review")
+                or entry.get("status") != "new" or not descriptions.get(key)):
+            continue
+        score = entry.get("fit_score")
+        if score is not None and score < cfg["min_fit_score"]:
+            continue
+        picked.append((key, entry))
+    # The keyword match is the first sort: the best of it is ranked first when a run has more than max_per_run.
+    picked.sort(key=lambda item: -(item[1].get("fit_score") if item[1].get("fit_score") is not None else -1))
+    rubric = auto_rank.rubric_text(paths.rubric)
+    results, errors = [], []
+    for key, entry in picked[:cfg["max_per_run"]]:
+        try:
+            answer = rank_model(auto_rank.prompt(entry.get("title"), entry.get("company"), descriptions[key],
+                                                 rubric, profile, filters), settings)
+            results.append(auto_rank.parse(answer, key))
+        except (RuntimeError, ValueError) as exc:
+            errors.append({"key": key, "error": str(exc)[:300]})
+    if not results:
+        return 0, errors
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "results.json"
+        path.write_text(json.dumps(results), encoding="utf-8")
+        # /rank's own write-back, so a job ranked here is stored exactly as /rank stores it.
+        try:
+            done = subprocess.run([sys.executable, str(Path(__file__).resolve().parent / "rank_state.py"), "apply",
+                                   "--results", str(path), "--state", str(paths.state), "--tracker",
+                                   str(paths.tracker), "--today", today.isoformat()],
+                                  capture_output=True, text=True, encoding="utf-8", timeout=120)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            return 0, errors + [{"error": f"rank_state.py apply didn't finish: {exc}"}]
+    try:
+        report = json.loads(done.stdout)
+    except json.JSONDecodeError:
+        return 0, errors + [{"error": f"rank_state.py apply failed: {(done.stderr or done.stdout).strip()[:300]}"}]
+    errors += [{"key": e.get("key"), "error": e.get("error")} for e in report.get("errors") or []]
+    return len(report.get("ranked") or []) + len(report.get("vetoed") or []), errors
+
+
 def _notion(paths: Paths, settings: dict, make_store) -> dict:
     if not settings["notion"]["enabled"]:
         return {"enabled": False}
@@ -552,8 +688,11 @@ def make_notion_store(paths: Paths, settings: dict):
 
 
 def run(paths: Paths, today=None, dry_run=False, run_portal=run_portal, feeds_search=company_feeds.search,
-        ask_model=ask_claude, which=shutil.which, make_store=make_notion_store) -> dict:
+        ask_model=ask_claude, which=shutil.which, make_store=make_notion_store, search_model=None,
+        rank_model=None) -> dict:
     """One whole run. Returns the summary also written to last_run.json."""
+    search_model = search_model or functools.partial(ask_claude, step="web_search")
+    rank_model = rank_model or functools.partial(ask_claude, step="ranking")
     today = today or date.today()
     settings = load_settings(paths.settings)
     started = datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -566,6 +705,8 @@ def run(paths: Paths, today=None, dry_run=False, run_portal=run_portal, feeds_se
             profile = None
         hits = _feed_hits(paths, settings, feeds_search, today, errors)
         hits += _portal_hits(paths, settings, which, run_portal, errors)
+        found, searched = _search_hits(paths, settings, which, search_model, errors)
+        hits += found
         seen = load_state(paths.state)[1] if paths.state.exists() else {}
         selected, counts = scrape_state.select(hits, seen, tracker_pairs(paths.tracker), strict=False)
         details, ready, waiting = 0, [], 0
@@ -605,8 +746,10 @@ def run(paths: Paths, today=None, dry_run=False, run_portal=run_portal, feeds_se
         summary = {"ok": True, "dry_run": dry_run, "started": started, "candidates": len(entries),
                    "already_seen": counts["already_seen"], "already_applied": counts["already_applied"],
                    "invalid": len(counts["invalid"]), "details_fetched": details, "waiting_for_detail": waiting,
-                   "added": 0, "verdicts": {}, "read": 0,
-                   "source_errors": errors, "reading_errors": []}
+                   "added": 0, "verdicts": {}, "read": 0, "ranked": 0,
+                   "source_errors": errors, "reading_errors": [], "ranking_errors": []}
+        if searched is not None:
+            summary["web_search"] = searched
         if not dry_run and entries:
             descriptions = {make_key(e.get("company"), e["title"], e["url"]): e.get("description") for e in entries}
             stored = _store(paths, entries)
@@ -614,8 +757,10 @@ def run(paths: Paths, today=None, dry_run=False, run_portal=run_portal, feeds_se
             summary["verdicts"] = stored["filters"]
             summary["read"], summary["reading_errors"] = _read(paths, settings, profile, stored["added"],
                                                                descriptions, ask_model)
+            summary["ranked"], summary["ranking_errors"] = _rank(paths, settings, profile, stored["added"],
+                                                                 descriptions, rank_model, today)
         if not dry_run:
-            # After the store and readings, so the rows carry this run's scores.
+            # After the store, readings and ranking, so the rows carry this run's scores.
             summary["notion"] = _notion(paths, settings, make_store)
         summary["finished"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
         if not dry_run:

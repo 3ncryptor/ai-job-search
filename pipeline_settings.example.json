@@ -17,5 +17,18 @@
     "timeout_seconds": 180,
     "command": ["claude", "-p", "--output-format", "text", "--max-turns", "1"]
   },
+  "web_search": {
+    "enabled": false,
+    "max_results": 20,
+    "timeout_seconds": 600,
+    "command": ["claude", "-p", "--output-format", "text", "--max-turns", "40"]
+  },
+  "ranking": {
+    "enabled": false,
+    "min_fit_score": 0,
+    "max_per_run": 10,
+    "timeout_seconds": 180,
+    "command": ["claude", "-p", "--output-format", "text", "--max-turns", "1"]
+  },
   "notion": {"enabled": false, "include_failed": false}
 }

@@ -410,6 +410,16 @@ class SettingsTest(Fixture):
         saved = self.read("pipeline_settings.json")
         self.assertEqual(saved["reading"]["command"], ["claude", "-p", "--model", "sonnet"])
         self.assertEqual(saved["jobage_days"], 7)
+        # The search and ranking commands are kept from the file the same way.
+        config = self.get_json("/api/state")["pipeline"]["config"]
+        config["web_search"]["command"] = ["claude", "-p", "--verbose"]
+        config["ranking"]["command"] = ["claude", "-p", "--verbose"]
+        config["web_search"]["enabled"] = True
+        self.assertEqual(self.request("POST", "/api/settings/pipeline", {"settings": config})[0], 200)
+        saved = self.read("pipeline_settings.json")
+        self.assertTrue(saved["web_search"]["enabled"])
+        self.assertNotIn("command", saved["web_search"])
+        self.assertNotIn("ranking", saved)
 
     def test_invalid_search_settings_are_refused_and_nothing_is_written(self):
         config = self.get_json("/api/state")["pipeline"]["config"]

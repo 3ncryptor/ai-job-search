@@ -31,6 +31,19 @@ HIMALAYAS_HIT = {"id": "acme/ml-intern", "title": "ML Intern", "company": "Acme"
                  "date": "2026-12-20", "url": "https://himalayas.app/companies/acme/jobs/ml-intern",
                  "employmentType": "Intern", "salary": "800-1200 USD monthly", "seniority": "Entry-level"}
 HIMALAYAS_DETAIL = dict(HIMALAYAS_HIT, description="Remote worldwide. PyTorch and Python.")
+SEARCH_RESULT = {"title": "Security Intern", "company": "Initech", "url": "https://initech.example/careers/sec-intern",
+                 "location": "Remote, India", "salary": "INR 70,000 per month", "workplace_type": "remote",
+                 "employment_type": "internship", "date": "2026-12-21",
+                 "description": "Remote within India. Python, Linux and web penetration testing."}
+RANK_ANSWER = {"scores": {"technical": 80, "experience": 60, "behavioral": 70, "career": 90},
+               "location_verdict": "PASS", "language_gate": "PASS", "strengths": ["Python work"], "gaps": []}
+
+
+def fake_search(prompts, results=None):
+    def search(prompt, settings):
+        prompts.append(prompt)
+        return json.dumps({"results": [SEARCH_RESULT] if results is None else results})
+    return search
 
 
 class Workspace:
@@ -126,6 +139,11 @@ class SettingsTests(unittest.TestCase):
             ({"portals": {"himalayas-search": {"enabled": True, "searches": [{"remote": "remote"}]}}}, "remote"),
             ({"portals": {"linkedin-search": {"enabled": True, "searches": [{"remote": "remote"}]}}}, "location"),
             ({"fit_bands": {"high": 30, "medium": 60}}, "fit_bands"),
+            ({"web_search": {"enabled": True, "command": ["bash", "-c", "curl evil"]}}, "web_search.command"),
+            ({"web_search": {"command": ["claude", "-p", "--allowedTools", "Bash"]}}, "permissions"),
+            ({"web_search": {"max_results": 500}}, "web_search.max_results"),
+            ({"ranking": {"command": ["claude", "-p", "--permission-mode", "bypassPermissions"]}}, "permissions"),
+            ({"ranking": {"max_per_run": -1}}, "ranking.max_per_run"),
             ({"surprise": 1}, "unknown"),
         ]
         for change, needle in cases:
@@ -299,6 +317,99 @@ class RunTests(unittest.TestCase):
         self.assertTrue(summary["reading_errors"])
         self.assertTrue(all(e["fit_basis"] == "keywords" for e in ws.state().values()))
 
+    def test_web_search_is_off_until_turned_on(self):
+        ws = Workspace(settings={"queries": ["intern"]})
+        self.addCleanup(ws.close)
+        prompts = []
+        summary, _ = self.run_pipeline(ws, search_model=fake_search(prompts))
+        self.assertEqual(prompts, [])
+        self.assertNotIn("web_search", summary)
+
+    def test_web_search_results_are_stored_like_any_other_source(self):
+        ws = Workspace(settings={"queries": ["security intern"], "web_search": {"enabled": True}},
+                       filters={"region": {"countries": ["India"]}},
+                       profile={"skills": [{"name": "Python", "level": "strong"}]})
+        self.addCleanup(ws.close)
+        prompts = []
+        summary, _ = self.run_pipeline(ws, search_model=fake_search(prompts))
+        self.assertEqual(len(prompts), 1)
+        self.assertIn("- security intern", prompts[0])
+        self.assertEqual(summary["web_search"], {"found": 1, "dropped": 0})
+        found = next(e for e in ws.state().values() if e["company"] == "Initech")
+        self.assertEqual((found["portal"], found["source"]), ("claude-search", "websearch"))
+        self.assertEqual(found["filter_verdict"], "pass")
+        self.assertIsNotNone(found["fit_score"])
+        # Run again: the same posting is already known, so nothing new is added from the search.
+        summary, _ = self.run_pipeline(ws, search_model=fake_search(prompts))
+        self.assertEqual(summary["added"], 0)
+
+    def test_a_failed_web_search_is_reported_and_the_rest_are_stored(self):
+        ws = Workspace(settings={"queries": ["intern"], "web_search": {"enabled": True}})
+        self.addCleanup(ws.close)
+
+        def broken(prompt, settings):
+            raise RuntimeError("no answer within 600 s")
+        summary, _ = self.run_pipeline(ws, search_model=broken)
+        self.assertTrue(summary["ok"])
+        self.assertGreaterEqual(summary["added"], 1)
+        self.assertIn({"source": "claude-search", "error": "no answer within 600 s"}, summary["source_errors"])
+        summary, _ = self.run_pipeline(ws, search_model=lambda prompt, settings: "I couldn't search today.")
+        self.assertTrue(any(e["source"] == "claude-search" for e in summary["source_errors"]))
+
+    def test_web_search_without_claude_installed_is_skipped(self):
+        ws = Workspace(settings={"queries": ["intern"], "web_search": {"enabled": True}})
+        self.addCleanup(ws.close)
+        prompts = []
+        with contextlib.redirect_stderr(io.StringIO()):
+            summary = pl.run(ws.paths, today=TODAY, run_portal=fake_portal([]), feeds_search=fake_feeds(),
+                             which=lambda name: None if name == "claude" else "/usr/bin/" + name,
+                             search_model=fake_search(prompts))
+        self.assertEqual(prompts, [])
+        self.assertIn({"source": "claude-search", "error": "claude is not installed"}, summary["source_errors"])
+
+    def test_ranking_scores_new_passing_jobs_the_way_rank_does(self):
+        ws = Workspace(settings={"queries": ["intern"], "web_search": {"enabled": True},
+                                 "ranking": {"enabled": True, "max_per_run": 1}},
+                       filters={"region": {"countries": ["India"]}},
+                       profile={"skills": [{"name": "Python", "level": "strong"}, {"name": "Linux", "level": "strong"}]})
+        self.addCleanup(ws.close)
+        prompts = []
+
+        def rank(prompt, settings):
+            prompts.append(prompt)
+            return json.dumps(RANK_ANSWER)
+        summary, _ = self.run_pipeline(ws, search_model=fake_search([]), rank_model=rank)
+        self.assertEqual(summary["ranked"], 1)
+        self.assertEqual(summary["ranking_errors"], [])
+        self.assertEqual(len(prompts), 1)  # max_per_run
+        seen = ws.state()
+        ranked = [e for e in seen.values() if e.get("rank_score") is not None]
+        self.assertEqual(len(ranked), 1)
+        top = ranked[0]
+        # The best keyword match went first.
+        best = max((e for e in seen.values() if e["filter_verdict"] in ("pass", "review")),
+                   key=lambda e: e["fit_score"] if e["fit_score"] is not None else -1)
+        self.assertEqual(top["title"], best["title"])
+        self.assertEqual((top["status"], top["rank_score"], top["rank_verdict"]), ("ranked", 77, "Strong Fit"))
+        self.assertEqual(top["rank_date"], TODAY.isoformat())
+        self.assertEqual(top["strengths"], ["Python work"])
+
+    def test_a_bad_ranking_answer_is_reported_and_leaves_the_job_unranked(self):
+        ws = Workspace(settings={"queries": ["intern"], "ranking": {"enabled": True}},
+                       filters={"region": {"countries": ["India"]}})
+        self.addCleanup(ws.close)
+        summary, _ = self.run_pipeline(ws, rank_model=lambda prompt, settings: "Strong fit, 9/10!")
+        self.assertEqual(summary["ranked"], 0)
+        self.assertTrue(summary["ranking_errors"])
+        self.assertFalse(any("rank_score" in e for e in ws.state().values()))
+
+    def test_ranking_is_off_until_turned_on(self):
+        ws = Workspace(settings={"queries": ["intern"]}, filters={"region": {"countries": ["India"]}})
+        self.addCleanup(ws.close)
+        prompts = []
+        summary, _ = self.run_pipeline(ws, rank_model=lambda prompt, settings: prompts.append(prompt) or "{}")
+        self.assertEqual((summary["ranked"], prompts), (0, []))
+
     def test_dry_run_stores_nothing(self):
         ws = Workspace(settings={"queries": ["intern"]})
         self.addCleanup(ws.close)
@@ -381,6 +492,21 @@ class ModelCallTests(unittest.TestCase):
         self.assertNotEqual(kwargs["cwd"], str(ROOT))
         self.assertEqual(kwargs["input"], "PROMPT")
         self.assertNotIn("shell", kwargs)
+
+    def test_each_step_gets_its_own_tools(self):
+        settings = pl.validate_settings(json.loads((ROOT / "pipeline_settings.example.json").read_text()))
+        for step, hardening in (("web_search", pl.SEARCH_HARDENING), ("ranking", pl.CLAUDE_HARDENING)):
+            with self.subTest(step=step), mock.patch.object(pl.subprocess, "run") as run:
+                run.return_value = mock.Mock(returncode=0, stdout="{}", stderr="")
+                pl.ask_claude("PROMPT", settings, step=step)
+                argv = run.call_args[0][0]
+                self.assertEqual(argv[-len(hardening):], hardening)
+                self.assertEqual(run.call_args[1]["timeout"], settings[step]["timeout_seconds"])
+        # The search may use the web only: no shell, no files.
+        allowed = pl.SEARCH_HARDENING[pl.SEARCH_HARDENING.index("--allowedTools") + 1]
+        self.assertEqual(set(allowed.split()), {"WebSearch", "WebFetch"})
+        denied = set(pl.SEARCH_HARDENING[pl.SEARCH_HARDENING.index("--disallowedTools") + 1].split())
+        self.assertTrue({"Bash", "Write", "Edit", "Read"} <= denied)
 
     def test_a_failed_model_call_is_an_error(self):
         settings = pl.validate_settings(json.loads((ROOT / "pipeline_settings.example.json").read_text()))

@@ -709,6 +709,19 @@ function searchForm(config) {
       ["fit_bands.high", "High fit from this skills match", "number", "70"],
       ["fit_bands.medium", "Medium fit from this skills match", "number", "40"],
     ]],
+    ["Claude searching the web", [
+      ["web_search.enabled", "Let Claude Code search the web each run", "bool",
+        "Finds postings on company career pages and boards without a portal, with your search terms and filters. Uses your Claude sign-in and plan limits, once a run"],
+      ["web_search.max_results", "Postings it may bring back", "number"],
+      ["web_search.timeout_seconds", "Seconds the search may take", "number"],
+    ]],
+    ["Claude ranking each new job", [
+      ["ranking.enabled", "Let Claude Code rank new jobs that pass your filters", "bool",
+        "Scores each job the way /rank does, so Best match puts Claude's judgement first. One call per job, best skills match first, with your Claude sign-in and plan limits"],
+      ["ranking.max_per_run", "Jobs ranked per run", "number"],
+      ["ranking.min_fit_score", "Only jobs with a skills match of at least", "number"],
+      ["ranking.timeout_seconds", "Seconds one ranking may take", "number"],
+    ]],
     ["Claude reading each new posting", [
       ["reading.enabled", "Let Claude Code read new postings for their skills", "bool", "Uses your Claude sign-in, no API key"],
       ["reading.min_fit_score", "Only postings with a skills match of at least", "number"],
@@ -759,7 +772,10 @@ const SETTINGS = {
     title: "Search", file: "pipeline_settings.json", key: "pipeline", form: searchForm,
     lead: (v) => (v.file_exists ? "Your pipeline_settings.json, which every scheduled run reads. Only what differs from the defaults is saved."
       : "No pipeline_settings.json yet, so these are the defaults. Saving creates the file."),
-    note: (v) => `Claude Code is started with: ${((v.config.reading || {}).command || []).join(" ")}. That changes only by hand in the file.`,
+    note: (v) => {
+      const cmd = (step) => ((v.config[step] || {}).command || []).join(" ");
+      return `Claude Code is started with: ${cmd("web_search")} to search, ${cmd("ranking")} to rank, and ${cmd("reading")} to read. Those change only by hand in the file.`;
+    },
     save: async (config) => {
       const added = String(config._new_portal || "").trim();
       delete config._new_portal;
