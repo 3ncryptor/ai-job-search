@@ -49,7 +49,7 @@ Every settings page checks your changes with the same rules the tools use, and s
 
 ## Finding your way
 
-The layout follows tools like Linear: a sidebar of views, dense list rows with a status icon, rank bars (filled from the `/rank` score) and a skills-match meter, and a details panel for the row you have selected. On a narrow window the list and the details take turns.
+The layout follows tools like Linear: a sidebar of views, dense list rows with a status icon, rank bars (filled from the `/rank` score), the pay in your own currency and a skills-match ring, and a details panel for the row you have selected, with your matched and missing skills as chips. It follows your system's light or dark setting. On a narrow window the list and the details take turns; on a phone the sections move to a bar along the bottom of the screen, the lead views and settings pages become tabs under the top bar, and each lead shows its company and pay under the title.
 
 Most things have a key:
 

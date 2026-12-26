@@ -83,6 +83,29 @@ function btn(label, key, onclick, kind, pressed) {
   }, label, key ? kbd(key) : null);
 }
 
+// A company's initial on a tint picked from its name, so the same company keeps its colour.
+function avatar(name) {
+  const text = String(name || "").trim();
+  let hash = 0;
+  for (const ch of text.toLowerCase()) hash = (hash * 31 + ch.codePointAt(0)) >>> 0;
+  const node = el("span", { class: "avatar", "aria-hidden": "true", text: text ? [...text][0].toUpperCase() : "?" });
+  node.style.setProperty("--h", String(hash % 360));
+  return node;
+}
+
+// A row of tabs under the top bar. The sidebar holds the same links, so on a wide screen
+// the row is hidden by the stylesheet; on a phone it replaces the sidebar's lists.
+function tabs(label, items) {
+  return el("nav", { class: "tabs", "aria-label": label }, items.map(([href, text, current, count]) =>
+    el("a", { class: "tab", href, "aria-current": current ? "page" : null }, text,
+      count === undefined ? null : el("span", { class: "count", text: String(count) }))));
+}
+
+function picker(label, options, value, onchange) {
+  return el("span", { class: "picker" }, el("select", { "aria-label": label, onchange },
+    options.map(([v, text]) => el("option", { value: v, selected: v === value ? true : null, text }))));
+}
+
 function postingButton(url) {
   const href = safeUrl(url);
   return href ? el("a", { class: "btn ghost", href, target: "_blank", rel: "noopener noreferrer" },
@@ -199,6 +222,13 @@ function bullets(title, items) {
   const list = (items || []).filter(Boolean);
   return list.length ? el("section", { class: "d-sec" }, el("h3", { text: title }),
     el("ul", {}, list.map((t) => el("li", { text: t })))) : null;
+}
+
+function chips(title, items, kind) {
+  const list = (items || []).filter(Boolean);
+  return list.length ? el("section", { class: "d-sec" }, el("h3", { text: title }),
+    el("div", { class: "chips" }, list.map((t) => el("span", { class: `chip ${kind}` },
+      el("span", { class: "dot", "aria-hidden": "true" }), String(t))))) : null;
 }
 
 function backButton(label) {
@@ -333,11 +363,11 @@ function fitMeter(score, band, withNumber) {
   }
   const n = Math.max(0, Math.min(100, Math.round(score)));
   const label = `Skills match ${n} of 100`;
-  const fill = el("i");
-  fill.style.width = `${n}%`;
+  const ring = el("span", { class: "fit-ring", "aria-hidden": "true" });
+  ring.style.setProperty("--p", String(n));
   const tone = { high: "hi", medium: "mid", low: "lo" }[band] || "";
   return el("span", { class: `fit ${tone}`.trim(), role: "img", "aria-label": label, title: label },
-    el("span", { class: "fit-bar", "aria-hidden": "true" }, fill), el("span", { class: "fit-n", "aria-hidden": "true", text: String(n) }));
+    ring, el("span", { class: "fit-n", "aria-hidden": "true", text: String(n) }));
 }
 
 function prio(score) {
@@ -399,14 +429,15 @@ function leadRow(l) {
   return row(ui.lead === l.key, () => { ui.lead = l.key; if (narrow.matches) ui.detail = true; render(); },
     prio(l.rank_score),
     st(g.kind, g.label),
-    fitMeter(l.fit_score, l.fit),
-    el("span", { class: "r-title", text: l.title || "Untitled role" }),
-    el("span", { class: "r-sub", text: l.company || "" }),
-    el("span", { class: "r-fill" }),
+    el("span", { class: "r-main" },
+      el("span", { class: "r-title", text: l.title || "Untitled role" }),
+      el("span", { class: "r-sub" }, el("span", { text: l.company || "" }),
+        pay ? el("span", { class: "r-pay-m num", text: pay }) : null)),
     el("span", { class: "r-meta" },
       remotePill(l.remote_label),
-      role ? el("span", { class: "pill opt", text: cap(role) }) : null,
-      pay ? el("span", { class: "pill opt num", text: pay }) : null),
+      role ? el("span", { class: "pill opt", text: cap(role) }) : null),
+    el("span", { class: "r-pay num", text: pay || "" }),
+    fitMeter(l.fit_score, l.fit),
     el("span", { class: "r-date", text: shortDate(l.posted_date || l.first_seen) }));
 }
 
@@ -415,7 +446,7 @@ function leadDetail(l) {
   const g = GROUP_INFO[leadBucket(l)];
   const role = l.role_type || l.employment_type;
   return el("aside", { class: "detail", "aria-label": "Lead details" },
-    el("div", { class: "d-top" }, backButton("Leads"), el("span", { text: l.company || "" })),
+    el("div", { class: "d-top" }, backButton("Leads"), l.company ? avatar(l.company) : null, el("span", { text: l.company || "" })),
     el("h2", { class: "d-title", text: l.title || "Untitled role" }),
     el("div", { class: "d-actions" },
       l.only_in_notion ? null : l.user_decision
@@ -438,8 +469,8 @@ function leadDetail(l) {
       ["Deadline", longDate(l.deadline)],
       ["Source", l.portal ? cap(l.portal) : null],
     ]),
-    bullets("Skills you have", l.fit_matched),
-    bullets("Skills it asks for that you don't list", l.fit_missing),
+    chips("Skills you have", l.fit_matched, "have"),
+    chips("Skills it asks for that you don't list", l.fit_missing, "miss"),
     bullets("Filter notes", l.filter_reasons),
     bullets("Strengths", l.strengths),
     bullets("Gaps", l.gaps));
@@ -458,16 +489,15 @@ function renderLeads() {
     ? groupedList("Leads", list, leadBucket, LEAD_GROUPS, leadRow)
     : empty(view[2], ui.query || ui.fit !== "any" ? "No matches" : `Nothing in ${view[1].toLowerCase()}`,
       ui.query || ui.fit !== "any" ? "Try another word or fit, or clear the search." : null);
-  const fitSelect = el("select", {
-    class: "mini", "aria-label": "Show leads by fit",
-    onchange: (e) => { ui.fit = e.target.value; ui.reveal = true; render(); },
-  }, FIT_FILTERS.map(([value, label]) => el("option", { value, selected: value === ui.fit ? true : null, text: label })));
-  const sortSelect = el("select", {
-    class: "mini", "aria-label": "Order leads by",
-    onchange: (e) => { ui.sort = e.target.value; ui.reveal = true; render(); },
-  }, SORTS.map(([value, label]) => el("option", { value, selected: value === ui.sort ? true : null, text: label })));
+  const fitSelect = picker("Show leads by fit", FIT_FILTERS, ui.fit,
+    (e) => { ui.fit = e.target.value; ui.reveal = true; render(); });
+  const sortSelect = picker("Order leads by", SORTS, ui.sort,
+    (e) => { ui.sort = e.target.value; ui.reveal = true; render(); });
+  const counts = Object.fromEntries(LEAD_VIEWS.map(([key, , , buckets]) =>
+    [key, data.leads.filter((l) => buckets.includes(leadBucket(l))).length]));
   return [
-    topbar(["Leads", view[1]], btn("Add a lead", "N", openAddLead), fitSelect, sortSelect, searchBox("Search leads")),
+    topbar(["Leads", view[1]], fitSelect, sortSelect, searchBox("Search leads"), btn("Add a lead", "N", openAddLead, "primary")),
+    tabs("Lead views", LEAD_VIEWS.map(([key, label]) => [`#leads/${key}`, label, key === ui.sub, counts[key]])),
     el("div", { class: `body split${ui.detail && current ? " show-detail" : ""}` },
       el("div", { class: "pane", id: "pane" }, pane), leadDetail(current)),
   ];
@@ -518,7 +548,7 @@ function appDetail(a) {
   if (!a) return el("aside", { class: "detail blank" }, "Select an application to see its details.");
   const g = APP_GROUPS.find((x) => x[0] === appGroup(a));
   return el("aside", { class: "detail", "aria-label": "Application details" },
-    el("div", { class: "d-top" }, backButton("Applications"), el("span", { text: a.company || "" })),
+    el("div", { class: "d-top" }, backButton("Applications"), a.company ? avatar(a.company) : null, el("span", { text: a.company || "" })),
     el("h2", { class: "d-title", text: a.role || "Role" }),
     props([
       ["Status", [st(g[2], g[1]), cap(a.status) || g[1]]],
@@ -972,6 +1002,7 @@ function renderSettings(name) {
   });
   return [
     topbar(["Settings", page.title], el("span", { class: "top-note", text: page.file })),
+    tabs("Settings pages", SETTINGS_NAV.map(([view, label]) => [`#${view}`, label, view === name])),
     el("div", { class: "body settings-body" },
       el("div", { class: "scroll", id: "pane" }, form),
       el("div", { class: "savebar" }, state, save)),
@@ -1010,6 +1041,12 @@ function renderSide() {
       el("div", { class: "nav-label", text: "Settings" }),
       SETTINGS_NAV.map(([view, label, ic]) => el("a", {
         class: "nav-item", href: "#" + view, "aria-current": ui.view === view ? "page" : null,
+      }, icon(ic), el("span", { text: label })))),
+    // On a phone the sidebar's lists give way to this bar along the bottom of the screen.
+    el("nav", { class: "tabbar", "aria-label": "Sections" },
+      [...NAV, ["filters", "Settings", "filters"]].map(([view, label, ic]) => el("a", {
+        class: "tabbar-item", href: "#" + view,
+        "aria-current": (view === "filters" ? SETTINGS_VIEWS.has(ui.view) : ui.view === view) ? "page" : null,
       }, icon(ic), el("span", { text: label })))),
     el("div", { class: "side-foot" },
       sourceNote(),
