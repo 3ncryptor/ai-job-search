@@ -103,6 +103,30 @@ class RemoteLabelTests(unittest.TestCase):
         self.assertEqual(verdict({"title": "Intern", "location": "Remote"}, "region.mode=anywhere")["remote_label"],
                          "remote_open")
 
+    def test_in_my_countries_keeps_only_roles_that_name_your_countries(self):
+        india_only = ("region.mode=in_my_countries", "region.countries=India", "workplace.onsite_countries=India")
+        worldwide = {"title": "Intern", "location": "Remote", "description": "Work from anywhere."}
+        in_india = {"title": "Intern", "location": "Remote, India"}
+        onsite = {"title": "Intern", "location": "Pune", "workplace_type": "onsite"}
+        locked = {"title": "Intern", "location": "Remote (US only)"}
+        r = verdict(worldwide, *india_only)
+        self.assertEqual(r["filter_verdict"], "fail")
+        self.assertIn("region: remote and open worldwide, and you've chosen roles in your countries only",
+                      r["filter_reasons"])
+        self.assertEqual(verdict(in_india, *india_only)["filter_verdict"], "pass")
+        self.assertEqual(verdict(onsite, *india_only)["filter_verdict"], "pass")
+        self.assertEqual(verdict(locked, *india_only)["filter_verdict"], "fail")
+        # The same jobs with the worldwide mode: the worldwide role comes back, the US-only one stays out.
+        open_mode = ("region.mode=open_to_me", "region.countries=India", "workplace.onsite_countries=India")
+        self.assertEqual(verdict(worldwide, *open_mode)["filter_verdict"], "pass")
+        self.assertEqual(verdict(locked, *open_mode)["filter_verdict"], "fail")
+
+    def test_in_my_countries_needs_a_country(self):
+        with self.assertRaisesRegex(ValueError, "needs at least one country"):
+            config("region.mode=in_my_countries")
+        with self.assertRaisesRegex(ValueError, "region.mode must be one of"):
+            config("region.mode=india")
+
     def test_structured_workplace_field_wins(self):
         r = verdict({"title": "AI Intern", "location": "Bengaluru, India", "workplace_type": "Remote"},
                     "region.countries=India")
@@ -128,6 +152,19 @@ class PayTests(unittest.TestCase):
         self.assertEqual(self.facts("Stipend: 1-2 LPA"), yearly)
         # A lakh figure said to be monthly stays monthly.
         self.assertEqual(self.facts("", salary="Rs 1 - 2 lakh per month")["period"], "month")
+
+    def test_pay_in_my_terms_converts_currency_and_period(self):
+        cfg = config("pay.currency=INR", "pay.period=month")
+        usd_hour = self.facts("Stipend $20 per hour")
+        mine = jf.pay_in_my_terms(usd_hour, cfg)
+        self.assertEqual((mine["currency"], mine["period"]), ("INR", "month"))
+        # 20 USD an hour, 173.33 hours a month, 1 USD = 1 / 0.012 INR with the default rates.
+        self.assertEqual(mine["max"], round(20 * 173.33 / 0.012))
+        same = jf.pay_in_my_terms(self.facts("Stipend ₹40,000 - ₹60,000 per month"), cfg)
+        self.assertEqual((same["min"], same["max"]), (40000, 60000))
+        self.assertIsNone(jf.pay_in_my_terms(None, cfg))
+        self.assertIsNone(jf.pay_in_my_terms({"min": 5, "max": 5, "currency": "XYZ", "period": "month"}, cfg))
+        self.assertIsNone(jf.pay_in_my_terms({"min": 5, "max": 5, "currency": "INR", "period": None}, cfg))
 
     def test_funding_figures_are_not_pay(self):
         self.assertIsNone(self.facts("We raised $10M in our seed round."))
