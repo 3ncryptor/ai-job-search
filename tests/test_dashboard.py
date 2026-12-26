@@ -532,6 +532,17 @@ class InstallableAppTest(Fixture):
             if icon["type"] == "image/png":
                 self.assertTrue(data.startswith(b"\x89PNG"))
 
+    def test_the_page_fits_a_phone_screen_and_colours_its_bars_for_light_and_dark(self):
+        _, _, body, _ = self.request("GET", "/")
+        # viewport-fit=cover lets the bottom bar sit clear of the home indicator in an installed app.
+        self.assertIn(b"viewport-fit=cover", body)
+        self.assertIn(b'name="theme-color" content="#f6f6f7" media="(prefers-color-scheme: light)"', body)
+        self.assertIn(b'name="theme-color" content="#08090a" media="(prefers-color-scheme: dark)"', body)
+        manifest = json.loads(self.request("GET", "/manifest.webmanifest")[2])
+        self.assertEqual((manifest["id"], manifest["scope"]), ("/", "/"))
+        sizes = {icon["sizes"] for icon in manifest["icons"] if icon["type"] == "image/png"}
+        self.assertTrue({"192x192", "512x512"} <= sizes)
+
     def test_every_file_the_page_needs_is_in_the_repository(self):
         import subprocess
         try:
