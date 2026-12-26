@@ -9,7 +9,8 @@ const side = document.getElementById("side");
 const main = document.getElementById("main");
 const layer = document.getElementById("layer");
 const toastEl = document.getElementById("toast");
-const narrow = window.matchMedia("(max-width: 760px)");
+// Below this width a list and its details take turns on screen (app.css has the same width).
+const narrow = window.matchMedia("(max-width: 1180px)");
 const MOD = /Mac|iPhone|iPad/.test(navigator.platform || "") ? "⌘" : "Ctrl";
 const VIEWS = ["leads", "applications", "drafts", "filters", "search", "skills", "companies"];
 const SETTINGS_VIEWS = new Set(["filters", "search", "skills", "companies"]);
@@ -378,7 +379,7 @@ function prio(score) {
 
 function remotePill(label, cls) {
   const r = REMOTE[label];
-  return r ? el("span", { class: cls || "pill" }, el("span", { class: `dot ${r[1]}`, "aria-hidden": "true" }), r[0]) : null;
+  return r ? el("span", { class: cls || "pill", title: r[0] }, el("span", { class: `dot ${r[1]}`, "aria-hidden": "true" }), r[0]) : null;
 }
 
 async function decide(lead, decision) {
@@ -496,7 +497,10 @@ function renderLeads() {
   const counts = Object.fromEntries(LEAD_VIEWS.map(([key, , , buckets]) =>
     [key, data.leads.filter((l) => buckets.includes(leadBucket(l))).length]));
   return [
-    topbar(["Leads", view[1]], fitSelect, sortSelect, searchBox("Search leads"), btn("Add a lead", "N", openAddLead, "primary")),
+    topbar(["Leads", view[1]], fitSelect, sortSelect, searchBox("Search leads"),
+      el("button", { type: "button", class: "btn display-btn", onclick: openDisplay, "aria-label": "Display options" },
+        el("span", { class: "i i-filters", "aria-hidden": "true" }), "Display"),
+      btn("Add a lead", "N", openAddLead, "primary")),
     tabs("Lead views", LEAD_VIEWS.map(([key, label]) => [`#leads/${key}`, label, key === ui.sub, counts[key]])),
     el("div", { class: `body split${ui.detail && current ? " show-detail" : ""}` },
       el("div", { class: "pane", id: "pane" }, pane), leadDetail(current)),
@@ -1098,8 +1102,26 @@ function closeOverlay() {
   layer.replaceChildren();
 }
 
-function scrim(child) {
-  return el("div", { class: "scrim", onmousedown: (e) => { if (e.target === e.currentTarget) closeOverlay(); } }, child);
+// kind "rise": on a phone the box rises from the bottom of the screen, within reach of a thumb.
+function scrim(child, kind) {
+  return el("div", { class: kind ? `scrim ${kind}` : "scrim", onmousedown: (e) => { if (e.target === e.currentTarget) closeOverlay(); } },
+    child);
+}
+
+// On a phone the fit and order menus move out of the top bar into this sheet.
+function openDisplay() {
+  ui.overlay = "display";
+  const choose = (title, options, field) => el("section", { class: "sh-sec" }, el("h3", { text: title }),
+    el("div", { class: "sh-opts", role: "radiogroup", "aria-label": title }, options.map(([value, label]) => el("button", {
+      type: "button", class: "sh-opt", role: "radio", "aria-checked": ui[field] === value ? "true" : "false",
+      onclick: () => { ui[field] = value; ui.reveal = true; render(); openDisplay(); },
+    }, el("span", { text: label }), el("span", { class: "sh-check", "aria-hidden": "true" })))));
+  const box = el("div", { class: "sheet", role: "dialog", "aria-modal": "true", "aria-label": "Display options", tabindex: "-1" },
+    el("div", { class: "sh-grab", "aria-hidden": "true" }),
+    el("div", { class: "sh-head" }, el("h2", { text: "Display" }), btn("Done", null, closeOverlay, "ghost")),
+    choose("Show", FIT_FILTERS, "fit"), choose("Order by", SORTS, "sort"));
+  layer.replaceChildren(scrim(box, "rise"));
+  box.focus();
 }
 
 function openPalette() {
@@ -1196,7 +1218,7 @@ function openAddLead() {
       submit.disabled = false;
     }
   });
-  layer.replaceChildren(scrim(form));
+  layer.replaceChildren(scrim(form, "rise"));
   form.querySelector('[name="url"]').focus();
 }
 

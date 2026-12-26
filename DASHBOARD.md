@@ -49,7 +49,7 @@ Every settings page checks your changes with the same rules the tools use, and s
 
 ## Finding your way
 
-The layout follows tools like Linear: a sidebar of views, dense list rows with a status icon, rank bars (filled from the `/rank` score), the pay in your own currency and a skills-match ring, and a details panel for the row you have selected, with your matched and missing skills as chips. It follows your system's light or dark setting. On a narrow window the list and the details take turns; on a phone the sections move to a bar along the bottom of the screen, the lead views and settings pages become tabs under the top bar, and each lead shows its company and pay under the title.
+The layout follows tools like Linear: a sidebar of views, dense list rows with a status icon, rank bars (filled from the `/rank` score), the pay in your own currency and a skills-match ring, and a details panel for the row you have selected, with your matched and missing skills as chips. It follows your system's light or dark setting. On a window narrower than about 1180 pixels the list and the details take turns, so titles keep their room. On a phone the sections move to a bar along the bottom of the screen, the lead views and settings pages become tabs under the top bar, each lead shows its company and pay under the title, the fit and order menus open as a sheet from **Display**, **Add a lead** rises from the bottom, and a lead's details fill the screen with Shortlist and Skip held at the bottom, within reach of your thumb. Installed as an app, it keeps clear of the notch and home indicator and colours the status bar to match light or dark mode.
 
 Most things have a key:
 
