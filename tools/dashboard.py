@@ -412,8 +412,8 @@ class Workspace:
     def save_pipeline(self, config: dict) -> dict:
         """Write pipeline_settings.json: only what differs from the defaults, after checking it.
 
-        reading.command is not taken from the page: it runs Claude Code on a schedule, so it
-        changes only by hand in the file.
+        No Claude Code command (reading.command and the other steps' commands) is taken from the
+        page: each runs Claude Code on a schedule, so it changes only by hand in the file.
         """
         if not isinstance(config, dict):
             raise ValueError("settings must be an object")
@@ -422,9 +422,10 @@ class Workspace:
         current = pipeline._merge(pipeline.DEFAULT_SETTINGS, doc or {})
         config = {k: v for k, v in config.items() if k != "_comment"}
         merged = pipeline._merge(pipeline.DEFAULT_SETTINGS, config)
-        if not isinstance(merged.get("reading"), dict) or not isinstance(current.get("reading"), dict):
-            raise ValueError("reading must be an object")
-        merged["reading"]["command"] = current["reading"].get("command")
+        for step in pipeline.CLAUDE_STEPS:
+            if not isinstance(merged.get(step), dict) or not isinstance(current.get(step), dict):
+                raise ValueError(f"{step} must be an object")
+            merged[step]["command"] = current[step].get("command")
         pipeline.validate_settings(merged)  # raises ValueError naming every problem
         out = _changes(merged, pipeline.DEFAULT_SETTINGS)
         comment = (doc or {}).get("_comment") or _example_comment(self.root / "pipeline_settings.example.json")
