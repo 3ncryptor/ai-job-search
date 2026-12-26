@@ -187,6 +187,10 @@ class Workspace:
         """Every lead in seen_jobs.json; with `notion` (jobs by key), Notion's values win and
         rows only Notion has are added."""
         _, seen = self._load_seen()
+        try:
+            filters = job_filters.load_config(self.filters)
+        except (OSError, ValueError):
+            filters = None  # pay stays as posted; the Filters page names what's wrong
         out = {}
         for key, entry in seen.items():
             if not isinstance(entry, dict):
@@ -200,11 +204,14 @@ class Workspace:
                     "first_seen", "employment_type", "filter_verdict", "remote_label", "filter_reasons",
                     "strengths", "gaps", "user_decision", "portal", "salary")},
                 "pay": facts.get("pay"),
+                # The same pay in your filter's currency and period, so leads can be sorted by it.
+                "pay_mine": job_filters.pay_in_my_terms(facts.get("pay"), filters) if filters else None,
                 "role_type": facts.get("role_type"),
             }
         for key, job in (notion or {}).items():
             # A row only Notion has: decide it there, since there's no local entry to write.
-            lead = out.setdefault(key, {"key": key, "pay": None, "role_type": None, "only_in_notion": True})
+            lead = out.setdefault(key, {"key": key, "pay": None, "pay_mine": None, "role_type": None,
+                                        "only_in_notion": True})
             lead.update({f: job.get(f) for f in NOTION_FIELDS})
             lead["notion_url"] = job.get("page_url")
         return list(out.values())
@@ -268,7 +275,7 @@ class Workspace:
                             "apply.methods": list(job_filters.APPLY_METHODS),
                             "workplace.allow": ["remote", "hybrid", "onsite"],
                             "review_when_unknown": list(job_filters.FILTER_NAMES),
-                            "pay.period": list(job_filters.PERIODS), "region.mode": ["open_to_me", "anywhere"]}}
+                            "pay.period": list(job_filters.PERIODS), "region.mode": list(job_filters.REGION_MODES)}}
 
     @staticmethod
     def _read_doc(path: Path) -> tuple[dict | None, str | None]:

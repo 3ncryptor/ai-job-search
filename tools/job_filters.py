@@ -46,6 +46,11 @@ STATE = ROOT / "job_scraper" / "seen_jobs.json"
 
 REMOTE_LABELS = ("remote_open", "remote_region_locked", "hybrid_onsite", "unknown")
 VERDICTS = ("pass", "review", "fail")
+# "open_to_me": remote roles open worldwide or to one of your countries.
+# "in_my_countries": remote roles only when they name one of your countries, so
+#   an India-only search leaves out roles open to everyone worldwide.
+# "anywhere": no region check.
+REGION_MODES = ("open_to_me", "in_my_countries", "anywhere")
 ROLE_TYPES = ("internship", "freelance", "contract", "part_time", "full_time")
 STAGES = ("pre_seed", "seed", "series_a", "series_b", "series_c", "growth", "public")
 APPLY_METHODS = ("form", "email")
@@ -56,8 +61,10 @@ FILTER_NAMES = ("region", "workplace", "timezone", "pay", "role", "company", "sk
 # remote check, so nobody inherits someone else's pay floor or country list.
 DEFAULTS = {
     "region": {
-        # "open_to_me": remote roles open worldwide, or limited to a region
-        #   that includes one of `countries`. "anywhere": no region check.
+        # One of REGION_MODES: "open_to_me" (remote roles open worldwide, or
+        # limited to a region that includes one of `countries`),
+        # "in_my_countries" (remote roles only when limited to one of
+        # `countries`) or "anywhere" (no region check).
         "mode": "open_to_me",
         "countries": [],
         "allow_region_locked": False,
@@ -185,8 +192,10 @@ def _list_of(value, allowed, name, errors):
 def validate(config: dict) -> list[str]:
     errors: list[str] = []
     region = config.get("region", {})
-    if region.get("mode") not in ("open_to_me", "anywhere"):
-        errors.append("region.mode must be 'open_to_me' or 'anywhere'")
+    if region.get("mode") not in REGION_MODES:
+        errors.append("region.mode must be one of " + ", ".join(f"'{m}'" for m in REGION_MODES))
+    elif region.get("mode") == "in_my_countries" and not region.get("countries"):
+        errors.append("region.mode 'in_my_countries' needs at least one country in region.countries")
     _list_of(region.get("countries"), None, "region.countries", errors)
     if not isinstance(region.get("allow_region_locked"), bool):
         errors.append("region.allow_region_locked must be true or false")
@@ -698,6 +707,27 @@ def _to_period(amount: float, src: str, dst: str) -> float:
     return amount / PERIOD_IN_HOURS[src] * PERIOD_IN_HOURS[dst]
 
 
+def pay_in_my_terms(pay, config: dict) -> dict | None:
+    """A posting's pay facts in your filter's currency and period, or None when there is
+    no amount, no period, or no rate for its currency. Approximate: it uses your rates."""
+    if not isinstance(pay, dict) or pay.get("period") not in PERIODS:
+        return None
+    cfg = config["pay"]
+    out = {"currency": cfg["currency"], "period": cfg["period"]}
+    for end in ("min", "max"):
+        amount = pay.get(end)
+        if isinstance(amount, bool) or not isinstance(amount, (int, float)):
+            out[end] = None
+            continue
+        value = _convert(amount, pay.get("currency") or "", cfg["currency"], cfg["rates_to_usd"])
+        if value is None:
+            return None
+        out[end] = round(_to_period(value, pay["period"], cfg["period"]))
+    if out["min"] is None and out["max"] is None:
+        return None
+    return out
+
+
 def _overlap(job_offset: float, config: dict) -> float:
     home = config["timezone"]["home_utc_offset"]
     start, end = config["timezone"]["work_hours"]
@@ -735,8 +765,12 @@ def evaluate(facts: dict, config: dict, today: date | None = None) -> dict:
             checks.append(("region", "unknown", "remote, but the posting doesn't say where it hires"))
         elif label == "remote_open":
             scope = facts.get("remote_scope") or []
-            where = "open worldwide" if "worldwide" in scope else "open to your countries"
-            checks.append(("region", "pass", where))
+            mine = {canonical_country(c) for c in config["region"]["countries"]}
+            if config["region"]["mode"] == "in_my_countries" and not mine & set(scope):
+                checks.append(("region", "fail", "remote and open worldwide, and you've chosen roles in your countries only"))
+            else:
+                where = "open worldwide" if "worldwide" in scope else "open to your countries"
+                checks.append(("region", "pass", where))
         elif config["region"]["allow_region_locked"]:
             checks.append(("region", "pass", "remote but limited to " + ", ".join(facts.get("remote_scope")[:4]) + " (you allow region-locked roles)"))
         else:

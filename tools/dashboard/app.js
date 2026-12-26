@@ -16,7 +16,7 @@ const SETTINGS_VIEWS = new Set(["filters", "search", "skills", "companies"]);
 
 const ui = {
   view: "leads", sub: "active", query: "",
-  lead: null, app: null, draft: null, last: null, fit: "any", dirty: false,
+  lead: null, app: null, draft: null, last: null, fit: "any", sort: "match", dirty: false,
   detail: false, reveal: false,
   overlay: null, pq: "", pi: 0,
 };
@@ -244,6 +244,19 @@ const FIT_FILTERS = [
   ["high", "High fit", ["high"]],
 ];
 
+// [value, label]: how leads are ordered inside each group.
+const SORTS = [
+  ["match", "Best match"],
+  ["pay", "Highest pay"],
+  ["new", "Newest"],
+];
+
+// A lead's pay in your filter's currency and period (the top of its range), or null when unlisted.
+function payValue(l) {
+  const p = l.pay_mine;
+  return p && (p.max ?? p.min) != null ? Number(p.max ?? p.min) : null;
+}
+
 function leadBucket(lead) {
   if (lead.user_decision === "skip") return "skip";
   if (lead.user_decision === "shortlist") return "shortlist";
@@ -263,11 +276,15 @@ function matchesQuery(text) {
 
 function sortLeads(list) {
   const order = { shortlist: 0, open: 1, review: 2, fail: 3, skip: 4 };
-  return list.slice().sort((a, b) =>
-    order[leadBucket(a)] - order[leadBucket(b)] ||
-    (Number(b.rank_score) || 0) - (Number(a.rank_score) || 0) ||
-    (Number(b.fit_score) || 0) - (Number(a.fit_score) || 0) ||
-    String(b.first_seen || "").localeCompare(String(a.first_seen || "")));
+  const newest = (a, b) => String(b.posted_date || b.first_seen || "").localeCompare(String(a.posted_date || a.first_seen || ""));
+  // Claude's rank decides first when there is one, then the keyword skills match.
+  const match = (a, b) => (Number(b.rank_score) || 0) - (Number(a.rank_score) || 0) ||
+    (Number(b.fit_score) || 0) - (Number(a.fit_score) || 0);
+  // Highest pay first; a lead with no pay listed goes after every lead with one.
+  const pay = (a, b) => (payValue(b) ?? -1) - (payValue(a) ?? -1);
+  const within = ui.sort === "pay" ? [pay, match, newest] : ui.sort === "new" ? [newest, match] : [match, newest];
+  return list.slice().sort((a, b) => order[leadBucket(a)] - order[leadBucket(b)] ||
+    within.reduce((r, f) => r || f(a, b), 0));
 }
 
 function visibleLeads() {
@@ -299,6 +316,13 @@ function payShort(pay) {
 
 function leadPay(l, short) {
   return (short ? payShort(l.pay) : payText(l.pay)) || (typeof l.salary === "string" && l.salary.trim()) || null;
+}
+
+// The pay in your own currency and period, when the posting gave it in another.
+function payMineText(l) {
+  const p = l.pay_mine;
+  if (!p || !l.pay || (l.pay.currency === p.currency && l.pay.period === p.period)) return null;
+  return `About ${payText(p)}`;
 }
 
 // The skills match from tools/fit_score.py, 0 to 100, as a small meter, coloured by the lead's
@@ -371,7 +395,7 @@ function undoLead() {
 function leadRow(l) {
   const g = GROUP_INFO[leadBucket(l)];
   const role = l.role_type || l.employment_type;
-  const pay = leadPay(l, true);
+  const pay = (l.pay_mine && payShort(l.pay_mine)) || leadPay(l, true);
   return row(ui.lead === l.key, () => { ui.lead = l.key; if (narrow.matches) ui.detail = true; render(); },
     prio(l.rank_score),
     st(g.kind, g.label),
@@ -403,7 +427,7 @@ function leadDetail(l) {
       ["Status", [st(g.kind, g.label), g.label]],
       ["Remote", remotePill(l.remote_label, "inline")],
       ["Location", l.location],
-      ["Pay", leadPay(l) || "Not listed"],
+      ["Pay", leadPay(l) ? [leadPay(l), payMineText(l)].filter(Boolean).join(" · ") : "Not listed"],
       ["Role", role ? cap(role) : null],
       ["Skills match", typeof l.fit_score === "number"
         ? [fitMeter(l.fit_score, l.fit), l.fit_basis === "jd" ? "from the job description" : "from keywords"]
@@ -438,8 +462,12 @@ function renderLeads() {
     class: "mini", "aria-label": "Show leads by fit",
     onchange: (e) => { ui.fit = e.target.value; ui.reveal = true; render(); },
   }, FIT_FILTERS.map(([value, label]) => el("option", { value, selected: value === ui.fit ? true : null, text: label })));
+  const sortSelect = el("select", {
+    class: "mini", "aria-label": "Order leads by",
+    onchange: (e) => { ui.sort = e.target.value; ui.reveal = true; render(); },
+  }, SORTS.map(([value, label]) => el("option", { value, selected: value === ui.sort ? true : null, text: label })));
   return [
-    topbar(["Leads", view[1]], btn("Add a lead", "N", openAddLead), fitSelect, searchBox("Search leads")),
+    topbar(["Leads", view[1]], btn("Add a lead", "N", openAddLead), fitSelect, sortSelect, searchBox("Search leads")),
     el("div", { class: `body split${ui.detail && current ? " show-detail" : ""}` },
       el("div", { class: "pane", id: "pane" }, pane), leadDetail(current)),
   ];
@@ -619,8 +647,9 @@ function renderDrafts() {
 // One entry per setting: [path, label, kind, hint]
 const FILTER_FORM = [
   ["Where the job can be", [
-    ["region.mode", "Region check", "select", "open to me keeps roles you can legally take; anywhere keeps all"],
-    ["region.countries", "Countries you can work from", "list", "India, Singapore"],
+    ["region.mode", "Search mode", "select",
+      "In my countries: only roles in or limited to the countries below, such as India only. Open to me: those, plus remote roles open worldwide. Anywhere: no region check"],
+    ["region.countries", "Your countries", "list", "India, Singapore"],
     ["region.allow_region_locked", "Keep remote roles locked to another region", "bool"],
     ["workplace.allow", "Workplace, anywhere", "checks",
       "A kind ticked here is fine wherever the job is. To take hybrid or on-site roles only in some places, leave them unticked and list the places below"],

@@ -127,6 +127,19 @@ class DashboardCase(Fixture):
                           "drafts/emails/acme_founder.md"])
         self.assertFalse(state["filters"]["file_exists"])
         self.assertIn("internship", state["filters"]["choices"]["role.types"])
+        self.assertIn("in_my_countries", state["filters"]["choices"]["region.mode"])
+
+    def test_leads_carry_pay_in_the_filter_currency_for_sorting(self):
+        (self.root / "job_filters.json").write_text(json.dumps({"pay": {"currency": "INR", "period": "month"}}),
+                                                     encoding="utf-8")
+        leads = {row["key"]: row for row in self.get_json("/api/state")["leads"]}
+        mine = leads["a"]["pay_mine"]
+        self.assertEqual((mine["currency"], mine["period"]), ("INR", "month"))
+        self.assertEqual(mine["min"], round(2000 / 0.012))  # 2,000 USD a month at the default rate
+        self.assertIsNone(leads["c"]["pay_mine"])  # no pay listed
+        # A broken filters file costs the conversion, not the page.
+        (self.root / "job_filters.json").write_text("{", encoding="utf-8")
+        self.assertIsNone({r["key"]: r for r in self.get_json("/api/state")["leads"]}["a"]["pay_mine"])
 
     def test_missing_scraper_state_is_an_empty_list_not_an_error(self):
         self.state.unlink()

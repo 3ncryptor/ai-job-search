@@ -38,7 +38,7 @@ python3 tools/job_filters.py rescreen --write
 
 | Setting | What it does | Default |
 |---|---|---|
-| `region.mode` | `open_to_me`: remote roles must be open worldwide or to one of `region.countries`. `anywhere`: no region check | `open_to_me` |
+| `region.mode` | `open_to_me`: remote roles must be open worldwide or to one of `region.countries`. `in_my_countries`: remote roles must name one of `region.countries` (a role open to everyone worldwide, or to a whole region such as APAC, fails), for a search such as India only; it needs at least one country. `anywhere`: no region check. Hybrid and on-site roles follow the `workplace` settings in every mode | `open_to_me` |
 | `region.countries` | Countries you can work from or for, such as `["India"]`. Region words in a posting ("Europe", "APAC", "EMEA", "LATAM") are matched against them | `[]` |
 | `region.allow_region_locked` | Let remote roles limited to other countries pass | `false` |
 | `workplace.allow` | Any of `remote`, `hybrid`, `onsite` | `["remote"]` |
