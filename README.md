@@ -1,95 +1,166 @@
 <p align="center">
-  <img src="assets/readme/fork/desktop-light.webp" width="100%" alt="The job search dashboard: leads grouped by status, each with its pay in rupees a month, a skills-match ring and the date, and the selected lead's details on the right.">
+  <img src="assets/readme/fork/leads.webp" width="100%" alt="The job search dashboard in dark mode: leads grouped by status, each with its workplace, pay in rupees a month, a skills-match ring and the date, and the selected lead's details on the right.">
 </p>
 
 <h1 align="center">AI Job Search</h1>
 
 <p align="center">
-  <b>Find well-paid internships, filter them by your own rules, and review them from your phone.</b><br>
+  <b>Find well-paid internships from many sources, screen them by your own rules, and review them from your phone.</b><br>
   An extended fork of <a href="https://github.com/ai-job-search-dev/ai-job-search">ai-job-search</a>, the Claude Code job application framework.
 </p>
 
 <p align="center">
   <a href="https://github.com/3ncryptor/ai-job-search/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/3ncryptor/ai-job-search/ci.yml?branch=master&style=for-the-badge&label=CI" alt="CI"></a>
   <img src="https://img.shields.io/badge/Python-3.10_to_3.14-2f6f73?style=for-the-badge" alt="Python 3.10 to 3.14">
+  <img src="https://img.shields.io/badge/Tests-1%2C542-3f8f5f?style=for-the-badge" alt="1,542 tests">
   <a href="https://claude.com/claude-code"><img src="https://img.shields.io/badge/Built_on-Claude_Code-f4b52e?style=for-the-badge" alt="Built on Claude Code"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-5e6ad2?style=for-the-badge" alt="MIT license"></a>
 </p>
 
 <p align="center">
-  <a href="#what-this-fork-adds">What it adds</a> · <a href="#quick-start">Quick start</a> · <a href="#how-it-works">How it works</a> · <a href="#documentation">Docs</a> · <a href="#credits">Credits</a>
+  <a href="#how-it-works">How it works</a> · <a href="#the-problem">The problem</a> · <a href="#the-product">The product</a> · <a href="#requirements">Requirements</a> · <a href="#how-its-built">How it's built</a> · <a href="#setup">Setup</a> · <a href="#credits">Credits</a>
 </p>
 
 ---
 
-The original framework is excellent at the second half of a job search: Claude reads a posting, judges the fit and drafts a tailored CV and cover letter. It is thinner on the first half, finding the right roles in the first place, and it has no sources for India.
+The original framework is very good at the second half of a job search: Claude reads a posting, judges the fit and drafts a tailored CV and cover letter. This fork builds the first half. It finds postings on company job boards, Himalayas and LinkedIn, screens each one against rules you set, scores it against your skills, and puts the result in a dashboard you can install on your phone. Every original command still works, and nothing is ever sent or applied for without you.
 
-This fork builds that first half. It pulls postings from company job boards, Himalayas and LinkedIn, screens them against rules you set (country, workplace, a stipend floor in any currency), scores each one against your skills, and keeps the result in Notion and a dashboard you can install on your phone. Every original command still works, and nothing is ever sent or applied for without you.
+## How it works
 
-## What this fork adds
+```mermaid
+flowchart TB
+    subgraph SRC["1 · Sources"]
+        direction LR
+        CF["Company boards<br/>Greenhouse · Lever · Ashby"]
+        PT["Job portals<br/>Himalayas · LinkedIn"]
+        WS["Claude web search<br/>optional"]
+    end
 
-<table>
-  <tr>
-    <td width="46%"><img src="assets/readme/fork/phone-list.webp" width="400" alt="The dashboard on a phone: leads as two-line cards with company and pay, tabs for lead views and a bar of sections along the bottom."></td>
-    <td>
-      <h3>A dashboard, on any screen</h3>
-      <p><b>Linear-style, keyboard first, installable as an app</b></p>
-      <p>Browse leads grouped by where they stand, shortlist or skip them, add one you found yourself, and preview drafted CVs and emails. On a phone it becomes its own layout, with a bottom bar and sheets within reach of your thumb. Light and dark mode follow your system.</p>
-    </td>
-  </tr>
-  <tr>
-    <td width="46%"><img src="assets/readme/fork/desktop-filters.webp" width="400" alt="The Filters page: search mode, countries, workplace rules and pay floors, each as an editable field."></td>
-    <td>
-      <h3>Your rules, not hardcoded ones</h3>
-      <p><b>Filters, sources and skills, all editable from the dashboard</b></p>
-      <p>Choose India only or remote worldwide, which workplaces are fine where, and a minimum stipend per country. Pay listed hourly, yearly or in LPA is converted to a monthly figure in your currency, so every lead can be sorted by pay.</p>
-    </td>
-  </tr>
-  <tr>
-    <td width="46%"><img src="assets/readme/fork/phone-detail.webp" width="400" alt="A lead's details on a phone: status, pay, skills match and rank, with Shortlist and Skip held at the bottom."></td>
-    <td>
-      <h3>A score for every posting</h3>
-      <p><b>Skills matched, skills missing, and a rank from Claude</b></p>
-      <p>Each posting gets a 0 to 100 skills match that weighs how well you know a skill and whether the posting requires it. Claude Code can also rank new postings the way <code>/rank</code> does, headless on your own Claude plan.</p>
-    </td>
-  </tr>
-</table>
+    subgraph RUN["2 · pipeline.py run · plain Python, no model"]
+        direction LR
+        DT["Fetch each posting's details"] --> DD["Drop repeats and<br/>jobs already applied to"]
+        DD --> FL["Your filters<br/>region · workplace · pay floor"]
+        FL --> FS["Skills match, 0 to 100"]
+    end
 
-<sub>Screenshots use made-up companies and data.</sub>
+    subgraph AI["3 · Claude Code, headless · optional"]
+        direction LR
+        RD["Read each new posting<br/>for its required skills"] --> RK["Rank it the way<br/>/rank does"]
+    end
 
-### Feature by feature
+    ST[("4 · seen_jobs.json")]
+    NO[("Notion database")]
+    DB["5 · Dashboard<br/>dashboard.py on 127.0.0.1"]
+    YOU["Laptop browser, or the<br/>app on your phone"]
+    UP["6 · Original commands<br/>/rank · /apply · /outcome"]
 
-- **Company job boards.** Reads Greenhouse, Lever and Ashby boards for the companies on your watchlist, checking each host's robots.txt first. [COMPANY_FEEDS.md](COMPANY_FEEDS.md)
-- **Himalayas and LinkedIn portals.** Remote roles from Himalayas' public API, and LinkedIn with its pay range ([upstream #941](https://github.com/ai-job-search-dev/ai-job-search/issues/941)). LinkedIn ships switched off, because its terms forbid automated access.
-- **Your own filters.** Region modes, workplace rules by city or country, pay floors per country, and a hold for review when a posting doesn't say. [FILTERS.md](FILTERS.md)
-- **Fit score.** A skills match from your own profile, with levels and aliases. [FIT_SCORE.md](FIT_SCORE.md)
-- **Scheduled runs.** Find, deduplicate, filter and score without a chat, on cron or launchd. Claude Code's web search and ranking can join each run, capped per run and off by default. [PIPELINE.md](PIPELINE.md)
-- **Notion as the store.** Every run syncs to a Notion database, and a Shortlist or Skip you set in Notion comes back. [NOTION_STORE.md](NOTION_STORE.md)
-- **The dashboard.** Leads, applications, drafts and every setting, served from your own machine, installable on your phone over Tailscale. [DASHBOARD.md](DASHBOARD.md)
+    CF & PT & WS --> DT
+    FS --> ST
+    ST --> RD
+    RK --> ST
+    ST <-->|sync| NO
+    ST --> DB
+    DB <--> YOU
+    ST --> UP
+```
 
-### How it's built
+One run, step by step:
 
-- **Same standards as upstream.** Python standard library only, no runtime dependencies, and the upstream security guards on every commit.
-- **Tested.** Nearly 300 new tests, for 1,542 in all, run in CI on Python 3.10 to 3.14, plus Bun tests for each portal.
-- **Safe by default.** The dashboard listens on 127.0.0.1 only, every write needs a per-start token, its pages run under a strict Content Security Policy, and every value from a posting is set as text, never as HTML.
-- **No API key needed.** The Claude steps run through `claude -p` on a Claude Pro plan.
+1. **Sources.** `company_feeds.py` reads the public boards of the companies on your watchlist, after checking each host's `robots.txt`. The Himalayas and LinkedIn portals are small Bun command-line tools. If you switch it on, one Claude Code call also searches the web for postings these sources miss.
+2. **Screening, in plain Python.** `pipeline.py` fetches each posting's full details and drops any job seen before or already applied to. `job_filters.py` checks where the job can be done and what it pays, converting hourly, yearly or LPA pay to a monthly figure in your currency. `fit_score.py` matches the posting's text against your skills. All of this is free and needs no model.
+3. **Claude steps, if you want them.** Claude Code runs headless (`claude -p`) on your own plan, with no API key. It can read each new posting for its required skills and rank it with the same rubric as `/rank`. Each step is off until you switch it on, and each has a cap per run.
+4. **Storage.** Every lead lands in `job_scraper/seen_jobs.json` with its filter verdict, notes and scores. With a Notion token set, `notion_store.py` syncs the same rows to a Notion database, and a Shortlist or Skip you set in Notion comes back.
+5. **Review.** `dashboard.py` serves the dashboard on your own machine. You shortlist, skip, undo, add a lead you found yourself and change every setting there. It installs as an app on your phone over your own Tailscale network.
+6. **Apply.** A shortlisted lead goes first when you run the original `/rank`, and `/apply` drafts the tailored CV and cover letter from it. A run never applies, emails or submits anything.
+
+`pipeline.py schedule` prints a cron line or a macOS launchd file, so steps 1 to 4 run every few hours while your laptop is on.
+
+## The problem
+
+I was looking for remote internships open worldwide, or on-site and hybrid roles in India, and they had to pay at least a set stipend. The original framework handled the writing well, but finding the roles was the slow part, for four reasons:
+
+- **The roles were spread out.** Good ones sat on company career pages, remote job boards and LinkedIn, and the framework had no Indian sources.
+- **Most of them didn't fit.** Many "remote" roles were open to one country only, and many paid far below what I needed. I only found out after reading each posting in full.
+- **The pay couldn't be compared.** One posting gave dollars an hour, another lakhs a year, another rupees a month, and some gave nothing.
+- **It only ran in a chat.** Every search meant opening Claude Code at my desk and running `/scrape` by hand, and there was nothing to check from my phone.
+
+## The product
+
+A personal job search assistant that runs on your laptop. It finds postings on a schedule, sets aside the ones that break your rules, scores the rest against your skills and keeps them in one list. You open that list on your laptop or phone, sort it by pay or by fit, and shortlist the few worth applying to. From there, the original framework's commands write the application with you.
+
+It is built for one person searching for themselves, not for recruiters or bulk applying. It stays a fork, so improvements to the original framework keep merging in.
+
+<p align="center">
+  <img src="assets/readme/fork/phones.webp" width="92%" alt="Three phone screens in dark mode: the Active lead list, one lead's details with Shortlist and Skip at the bottom, and the Display sheet for filtering by fit and ordering by pay.">
+</p>
+
+<p align="center"><sub>On a phone: the lead list, one lead with Shortlist and Skip in reach of your thumb, and the Display sheet. All screenshots use made-up companies and data.</sub></p>
+
+## Requirements
+
+These are the requirements I set for the fork before writing it, and how each one is met.
+
+| # | Requirement | How it's met |
+| --- | --- | --- |
+| 1 | Find roles from more places than the original | Company boards (Greenhouse, Lever, Ashby), Himalayas, LinkedIn, optional Claude web search, and leads you add by hand |
+| 2 | No rule hardcoded: countries, pay floors and sources are mine to set | Every setting is a gitignored JSON file, editable from the dashboard's Filters, Search, Skills and Companies pages |
+| 3 | Remote roles worldwide, but on-site and hybrid only where I can go | Three region modes, plus workplace rules by city and country |
+| 4 | Never show me a role that pays below my floor | A minimum per country, with pay converted to one currency a month. A posting that lists no pay is kept, unless you choose to hold or drop it |
+| 5 | A clear fit signal on every lead | A 0 to 100 skills match with your levels and aliases, plus an optional rank from Claude |
+| 6 | Search in the background, with no chat | `pipeline.py run` on cron or launchd |
+| 7 | Use it from my phone | An installable web app with its own phone layout, served privately over Tailscale |
+| 8 | Notion as the store | Two-way sync with a Notion database |
+| 9 | Nothing sent, posted or applied for without me | No step in a run sends anything, and the dashboard only marks leads |
+| 10 | No API key, only a Claude Pro plan | Claude steps run through `claude -p` with your own sign-in |
+| 11 | Every original command keeps working | The fork only adds. Every upstream command and its tests are kept |
+| 12 | Code a maintainer would merge | Standard-library Python, the upstream security guards, and tests on every Python from 3.10 to 3.14 |
+
+Planned next: a one-page CV built from the projects that match each role, one-tap apply that records each application, and a single follow-up email for each cold email, sent only when you tap.
+
+## How it's built
+
+| Part | Built with | Where |
+| --- | --- | --- |
+| Pipeline, filters, fit score, Notion sync | Python 3.10+, standard library only | `tools/pipeline.py`, `tools/job_filters.py`, `tools/fit_score.py`, `tools/notion_store.py` |
+| Company board reader | Python `urllib`, with a `robots.txt` check per host | `tools/company_feeds.py`, `tools/robots_check.py` |
+| Job portals | TypeScript on Bun | `.agents/skills/himalayas-search/`, `.agents/skills/linkedin-search/` |
+| Claude steps | Claude Code headless (`claude -p`) | `tools/web_search.py`, `tools/auto_rank.py` |
+| Dashboard server | Python `http.server` | `tools/dashboard.py` |
+| Dashboard app | Plain JavaScript and CSS with no framework, a service worker and a web manifest | `tools/dashboard/` |
+| Tests and CI | `unittest`, `bun test`, GitHub Actions | `tests/`, `.github/workflows/ci.yml` |
+
+Design decisions worth knowing:
+
+- **No runtime dependencies.** Like the original, the Python side uses only the standard library, so a fresh clone needs nothing installed but Bun for the two portals.
+- **Free by default.** Finding, filtering and scoring are plain Python. Only the optional Claude steps use your plan, each with a cap per run.
+- **Safe by default.** The dashboard listens on 127.0.0.1 and checks each request's Host and Origin. Every write needs a token made fresh each time it starts. Pages run under a strict Content Security Policy, and every value from a posting is set as text, never as HTML. The service worker caches only the app shell, never job data.
+- **Polite to job sites.** Board reads check `robots.txt` first and follow redirects only to the same host. LinkedIn ships switched off, because its terms forbid automated access.
+- **A store you can rebuild.** Each posting has a stable key, so a repeat run updates a lead instead of adding it twice. Saving new filters or skills re-checks every stored lead without deleting any.
+- **Tested.** 297 new tests, for 1,542 in all, run on Python 3.10 to 3.14, plus Bun tests and type checks for each portal.
 
 <details>
 <summary><b>More screenshots</b></summary>
 <br>
 
-<table>
-  <tr>
-    <td width="66%" valign="top"><img src="assets/readme/fork/desktop-dark.webp" alt="The dashboard in dark mode."><p align="center"><sub>Dark mode</sub></p></td>
-    <td width="34%" valign="top"><img src="assets/readme/fork/phone-display.webp" alt="The Display sheet on a phone: fit and order options as large rows."><p align="center"><sub>The Display sheet on a phone</sub></p></td>
-  </tr>
-</table>
+| | |
+| --- | --- |
+| <img src="assets/readme/fork/filters.webp" alt="The Filters page: search mode, your countries, workplace rules and the cities and countries where hybrid or on-site work is fine."> | <img src="assets/readme/fork/search.webp" alt="The Search page: search terms, how far back to look, and switches for each source."> |
+| **Filters.** Where a job can be and what it must pay. | **Search.** What to look for and which sources to use. |
+| <img src="assets/readme/fork/skills.webp" alt="The Skills page: each skill with its level and aliases, and the weights for how matches count."> | <img src="assets/readme/fork/applications.webp" alt="The Applications page: applications grouped by interviewing, applied and closed, with the selected one's details."> |
+| **Skills.** Your skills and levels, for the fit score. | **Applications.** Read from the original framework's tracker. |
 
 </details>
 
-## Quick start
+## Setup
 
-You need [Python](https://www.python.org/) 3.10 or newer, [Bun](https://bun.sh) for the Himalayas and LinkedIn portals, and [Claude Code](https://claude.com/claude-code) for the Claude steps. Claude Code has no free tier: it needs a Claude Pro, Max or Team plan, or API credits.
+### What you need
+
+| Tool | Needed for |
+| --- | --- |
+| [Python](https://www.python.org/) 3.10 or newer | Everything |
+| [Bun](https://bun.sh) | The Himalayas and LinkedIn portals |
+| [Claude Code](https://claude.com/claude-code) | Only the Claude steps and the original commands. It needs a Claude Pro, Max or Team plan, or API credits |
+| [Tailscale](https://tailscale.com) | Only to use the dashboard on your phone |
 
 ### 1. Fork and clone
 
@@ -101,51 +172,87 @@ cd ai-job-search
 > [!IMPORTANT]
 > **A fork of a public repository is always public**, and `/setup` writes your personal data (name, contact details, employment history, salary expectations) into tracked files. To run your own search, start from a private copy instead, as [SETUP.md section 8](SETUP.md#8-pulling-upstream-updates-into-your-fork) shows.
 
-### 2. Run the tests
+### 2. Install the portal tools
 
 ```bash
-python3 -m unittest discover -s tests -t .
+python3 tools/install_portal_clis.py
 ```
 
-### 3. Set your rules and run a search
+This installs the Himalayas and LinkedIn tools with Bun, with install scripts switched off.
+
+### 3. Create your settings file
 
 ```bash
-cp job_filters.example.json job_filters.json
-cp fit_profile.example.json fit_profile.json
-cp job_watchlist.example.json job_watchlist.json
-python3 tools/pipeline.py init      # creates pipeline_settings.json; add your search terms there
-python3 tools/pipeline.py run       # one run: find, filter and score
+python3 tools/pipeline.py init
 ```
 
-### 4. Open the dashboard
+This creates `pipeline_settings.json`. Like every settings file here, it is gitignored, so your rules never reach GitHub.
+
+### 4. Set your rules in the dashboard
 
 ```bash
-python3 tools/dashboard.py --open   # http://127.0.0.1:8765
+python3 tools/dashboard.py --open
 ```
 
-Every rule from step 3 can be changed from the dashboard's settings pages. For your profile, tailored CVs and the rest of the original workflow, open Claude Code in the folder and run `/setup`, as the [framework guide](FRAMEWORK.md#quick-start) explains.
+The dashboard opens at http://127.0.0.1:8765. Fill in its four settings pages and save each one:
 
-## How it works
+- **Search:** your search terms and which sources to use.
+- **Filters:** your countries, where remote, hybrid and on-site work is fine, and your pay floor.
+- **Skills:** each skill, with how well you know it.
+- **Companies:** the companies whose job boards you want read.
 
-```mermaid
-flowchart LR
-    A[Company boards<br>Himalayas · LinkedIn<br>Claude web search] --> B[Deduplicate]
-    B --> C[Your filters]
-    C --> D[Fit score]
-    D --> E[Claude ranking<br>optional]
-    E --> F[(Notion and<br>seen_jobs.json)]
-    F --> G[Dashboard]
-    G -->|Shortlist| H["/apply: tailored CV<br>and cover letter"]
+### 5. Run your first search
+
+```bash
+python3 tools/pipeline.py check          # are the settings valid, and are bun and claude found?
+python3 tools/pipeline.py run --dry-run  # finds postings, but stores nothing
+python3 tools/pipeline.py run
 ```
 
-A run never applies, emails or submits anything. Shortlisting a lead only marks it, so `/rank` puts it first when you run it.
+The new leads show up in the dashboard when you reload it.
+
+### 6. Run it on a schedule
+
+```bash
+python3 tools/pipeline.py schedule --every-hours 6
+```
+
+This prints a cron line and a macOS launchd file, and installs nothing. Add the one for your system.
+
+<details>
+<summary><b>Optional: your phone, the Claude steps, Notion and the CV side</b></summary>
+<br>
+
+- **Your phone.** With Tailscale on your laptop and phone, run `tailscale serve --bg 8765`, open the address it prints on your phone and add it to the home screen. [DASHBOARD.md](DASHBOARD.md) has the details.
+- **The Claude steps.** Switch on web search, reading or ranking on the dashboard's Search page. They run through Claude Code on your own plan. [PIPELINE.md](PIPELINE.md) covers the caps.
+- **Notion.** Set `NOTION_TOKEN`, then follow [NOTION_STORE.md](NOTION_STORE.md) to create the database and switch on the sync.
+- **The CV side.** Open Claude Code in the folder and run `/setup` to build your profile. After that, `/apply` writes a tailored CV and cover letter. The [framework guide](FRAMEWORK.md#quick-start) walks through it.
+
+</details>
+
+<details>
+<summary><b>If something goes wrong</b></summary>
+<br>
+
+| What you see | What to do |
+| --- | --- |
+| `no settings at ... pipeline_settings.json` | Run `python3 tools/pipeline.py init` |
+| `cannot listen on 127.0.0.1:8765` | Another app has the port. Run `python3 tools/dashboard.py --open --port 8766` |
+| `pipeline.py check` says bun is missing | Install [Bun](https://bun.sh), then run step 2 again |
+| `pipeline.py check` says claude is missing | This only matters for the Claude steps. Install Claude Code and sign in |
+| A source reports a `robots.txt` error | That site asks crawlers to stay away, so the run skips it |
+| Leads you expected are missing | Open **Filtered out** in the dashboard. Each lead there says which rule it broke |
+
+To check the code itself, run the test suite with `python3 -m unittest discover -s tests -t .`
+
+</details>
 
 ## Good to know
 
 - **It runs on your machine.** The scheduled run and the dashboard need your laptop on. Phone access goes through your own Tailscale network, never the public internet.
-- **The Claude steps use your plan's limits.** Web search and ranking are off until you switch them on, and each has a cap per run.
+- **The Claude steps use your plan's limits.** They are off until you switch them on, and each has a cap per run.
 - **LinkedIn is off by default.** Its terms forbid automated access, so keep it to low-volume personal use if you switch it on.
-- **Upstream updates still merge.** Every original command is kept, and the original guide lives on as [FRAMEWORK.md](FRAMEWORK.md), so the fork stays in step with upstream.
+- **Upstream updates still merge.** The original guide lives on as [FRAMEWORK.md](FRAMEWORK.md). When an upstream change touches this README, keep the fork's version.
 
 ## Documentation
 
