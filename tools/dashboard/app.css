@@ -386,10 +386,11 @@ kbd {
 .rows-head, .rows-line { display: grid; grid-template-columns: repeat(var(--cols, 3), minmax(0, 1fr)) auto; gap: 8px; align-items: center; }
 .rows-ed[data-path="companies"] .rows-head, .rows-ed[data-path="companies"] .rows-line { --cols: 4; }
 .rows-head span { color: var(--faint); font-size: 12px; }
-.rows-line input, .rows-line select {
+/* .rows-ed in front: a rows editor sits inside an .s-row, whose fixed 230px input width would win and overlap the columns */
+.rows-ed .rows-line input, .rows-ed .rows-line select {
   width: 100%; height: 32px; padding: 0 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg);
 }
-.rows-line input:focus, .rows-line select:focus { outline: none; border-color: var(--accent); }
+.rows-ed .rows-line input:focus, .rows-ed .rows-line select:focus { outline: none; border-color: var(--accent); }
 .rows-ed > .btn { align-self: flex-start; }
 .savebar { display: flex; align-items: center; justify-content: flex-end; gap: 12px; height: 56px; padding: 0 18px; border-top: 1px solid var(--line); flex: none; }
 .savebar .state { color: var(--faint); font-size: 12px; }
