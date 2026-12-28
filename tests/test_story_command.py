@@ -84,7 +84,9 @@ class StoryPointersTests(unittest.TestCase):
         self.assertIn("https://ko-fi.com/madslorentzen", paragraph)
 
     def test_readme_lists_story(self):
-        text = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+        # This fork's README is its own front page; the original README, with its
+        # command table and file tree, lives on as FRAMEWORK.md.
+        text = (REPO_ROOT / "FRAMEWORK.md").read_text(encoding="utf-8")
         self.assertIn("| `/story` |", text)
         self.assertIn("Twelve more commands", text)
         self.assertIn("optional name-free totals", text)
