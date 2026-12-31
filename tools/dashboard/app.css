@@ -567,3 +567,28 @@ kbd {
   }
   .palette { margin-top: env(safe-area-inset-top); }
 }
+
+/* The numbers across the top of Leads, the strong-match banner, and message bodies. */
+.kpis { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); border-bottom: 1px solid var(--line); flex: 0 0 auto; }
+.kpi { display: flex; flex-direction: column; gap: 1px; padding: 10px 16px; border-right: 1px solid var(--line-soft); min-width: 0; }
+.kpi:last-child { border-right: 0; }
+.kpi-n { font-size: 18px; font-weight: 600; color: var(--text); line-height: 1.2; }
+.kpi-l { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kpi-s { font-size: 11px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.banner { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 8px 16px; font-size: 13px;
+  background: var(--accent-soft); color: var(--accent-text); border-bottom: 1px solid var(--line); flex: 0 0 auto; }
+.banner .linkish { color: var(--accent-text); text-decoration: underline; text-underline-offset: 2px; }
+.banner.warn { color: var(--warn); background: var(--group); }
+.banner ul { margin: 0; padding-left: 18px; }
+.banner-t { font-weight: 600; }
+.msg-body { white-space: pre-wrap; font: inherit; color: var(--text-2); background: var(--group); border: 1px solid var(--line);
+  border-radius: var(--radius); padding: 10px 12px; margin: 0 0 8px; overflow-wrap: anywhere; }
+@media (max-width: 1180px) {
+  .kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .kpi:nth-child(4) { border-right: 0; }
+  .kpi:nth-child(n+5) { border-top: 1px solid var(--line-soft); }
+}
+@media (max-width: 640px) {
+  .kpis { display: flex; overflow-x: auto; scrollbar-width: none; }
+  .kpi { flex: 0 0 auto; min-width: 104px; border-top: 0 !important; }
+}

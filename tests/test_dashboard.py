@@ -596,6 +596,110 @@ class AllowedHostTest(Fixture):
                 dashboard.allowed_host(bad)
 
 
+PERSONA = {
+    "name": "Asha Rao", "summary": "Developer who builds LLM tools in Python.",
+    "contact": {"email": "asha@example.com"},
+    "skills": [{"group": "AI", "items": ["Python", "LLM"]}],
+    "projects": [{"name": "ragkit", "url": "https://github.com/asha/ragkit", "language": "Python",
+                  "description": "Retrieval toolkit for LLM apps.", "highlights": ["Built it in Python."]}],
+    "rules": {"github_user": "asha"},
+}
+
+
+class PhaseTwoTest(Fixture):
+    """The CV, apply and outreach endpoints: each one a local file change, never a send."""
+
+    def setUp(self):
+        super().setUp()
+        (self.root / "persona.json").write_text(json.dumps(PERSONA), encoding="utf-8")
+        # No PDF in tests: a page from Typst would depend on what this machine has installed.
+        patcher = mock.patch.object(dashboard.persona_cv, "_typst", return_value=None)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def post(self, path, body):
+        status, _, raw, _ = self.request("POST", path, body)
+        return status, json.loads(raw)
+
+    def test_state_carries_the_persona_kpis_and_empty_outreach(self):
+        state = self.get_json("/api/state")
+        self.assertEqual(state["persona"]["projects"], 1)
+        self.assertEqual(state["kpis"]["leads"], 3)
+        self.assertEqual(state["kpis"]["applied"], 1)
+        self.assertEqual(state["outreach"]["items"], [])
+        self.assertIsNone(next(row for row in state["leads"] if row["key"] == "a")["cv"])
+
+    def test_build_cv_writes_the_files_and_the_lead_shows_them(self):
+        status, result = self.post("/api/cv/build", {"key": "a"})
+        self.assertEqual(status, 200, result)
+        self.assertEqual(result["cv"]["projects"], ["ragkit"])
+        html = result["cv"]["files"]["html"]
+        self.assertTrue(html.startswith("cv/persona/") and html.endswith("/cv.html"), html)
+        alpha = next(row for row in self.get_json("/api/state")["leads"] if row["key"] == "a")
+        self.assertEqual(alpha["cv"]["files"]["html"], html)
+        self.assertIn(html, [d["path"] for d in self.get_json("/api/state")["drafts"]])
+
+    def test_the_cv_page_is_served_sandboxed(self):
+        html = self.post("/api/cv/build", {"key": "a"})[1]["cv"]["files"]["html"]
+        status, ctype, body, res = self.request("GET", "/files/" + html)
+        self.assertEqual(status, 200)
+        self.assertIn("text/html", ctype)
+        csp = res.getheader("Content-Security-Policy")
+        self.assertIn("sandbox", csp)
+        self.assertIn("default-src 'none'", csp)
+        self.assertNotIn(b"<script", body)
+
+    def test_build_with_claude_needs_tailoring_switched_on(self):
+        with mock.patch.object(dashboard.pipeline, "ask_claude", side_effect=AssertionError("ran Claude")):
+            status, result = self.post("/api/cv/build", {"key": "a", "claude": True})
+        self.assertEqual(status, 400)
+        self.assertIn("tailoring", result["error"])
+
+    def test_an_unknown_lead_or_broken_persona_is_refused(self):
+        self.assertEqual(self.post("/api/cv/build", {"key": "nope"})[0], 400)
+        (self.root / "persona.json").write_text("{}", encoding="utf-8")
+        self.assertEqual(self.post("/api/cv/build", {"key": "a"})[0], 400)
+        self.assertIn("error", self.get_json("/api/state")["persona"])
+
+    def test_apply_needs_the_cv_then_records_a_drafted_row(self):
+        status, result = self.post("/api/apply", {"key": "a"})
+        self.assertEqual(status, 400)
+        self.assertIn("build the CV", result["error"])
+        self.post("/api/cv/build", {"key": "a"})
+        status, result = self.post("/api/apply", {"key": "a"})
+        self.assertEqual(status, 200, result)
+        self.assertEqual(result["apply_url"], "https://jobs.test/Alpha")
+        tracker = (self.root / "job_search_tracker.csv").read_text(encoding="utf-8")
+        self.assertIn(",Alpha,", tracker)
+        self.assertIn(",drafted,", tracker)
+        status, result = self.post("/api/apply/applied", {"key": "a"})
+        self.assertEqual(status, 200, result)
+        alpha = next(row for row in self.get_json("/api/state")["leads"] if row["key"] == "a")
+        self.assertEqual(alpha["application"], "applied")
+
+    def test_outreach_add_mark_and_bad_status(self):
+        item = {"kind": "cold_email", "company": "Acme", "subject": "Hello", "body": "Hi Sam",
+                "contact": {"name": "Sam", "email": "sam@acme.test", "source": "https://acme.test/team"}}
+        status, added = self.post("/api/outreach/add", {"item": item})
+        self.assertEqual(status, 200, added)
+        self.assertEqual(added["status"], "draft")
+        self.assertEqual(self.post("/api/outreach/add", {"item": item})[0], 400)  # no duplicate
+        self.assertEqual(self.post("/api/outreach/mark", {"id": added["id"], "status": "deleted"})[0], 400)
+        self.assertEqual(self.post("/api/outreach/mark", {"id": "nope", "status": "sent"})[0], 404)
+        status, marked = self.post("/api/outreach/mark", {"id": added["id"], "status": "sent"})
+        self.assertEqual(status, 200, marked)
+        state = self.get_json("/api/state")
+        self.assertEqual(state["outreach"]["items"][0]["status"], "sent")
+        self.assertEqual(state["kpis"]["outreach_sent"], 1)
+        self.assertEqual(self.post("/api/outreach/follow-ups", {})[1]["follow_ups"], [])  # not due yet
+
+    def test_the_new_writes_need_the_token_too(self):
+        for path in ("/api/cv/build", "/api/apply", "/api/apply/applied", "/api/outreach/add",
+                     "/api/outreach/mark", "/api/outreach/follow-ups"):
+            self.assertEqual(self.request("POST", path, {"key": "a"}, {"X-Dashboard-Token": "wrong"})[0], 403, path)
+        self.assertFalse((self.root / "cv" / "persona").exists())
+
+
 class DashboardSourceTest(unittest.TestCase):
     """The page never builds HTML from strings and never talks to anything but this server."""
 

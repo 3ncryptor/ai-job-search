@@ -17,6 +17,14 @@ What you can do in it:
                 on or off), fit bands, the Claude reading and the Notion sync
   Skills        change fit_profile.json and score stored leads again
   Companies     change job_watchlist.json, the boards the company feeds read
+  Outreach      your cold emails, their follow-ups and referral asks
+                (job_scraper/outreach.json): copy a draft into your own mail app,
+                then mark it sent or replied
+
+On a lead you can also build its one-page CV from your persona
+(tools/persona_cv.py), and once you've looked it over, Apply: that records the
+lead in job_search_tracker.csv as drafted and opens the posting, where you
+submit it yourself (tools/applications.py). Applied marks it submitted.
 
 Everything stays on this computer. The server listens on 127.0.0.1 only, never
 sends email and never submits an application. Its only network requests are to
@@ -28,6 +36,9 @@ shortlist, skip or approve is a mark in a local file, nothing more:
                      --source notion its row's Decision too
                      (/rank ranks shortlisted jobs first and leaves skipped ones out)
   approve / reject   job_scraper/review_marks.json (gitignored)
+  build CV           cv/persona/<company>_<role>/ (gitignored)
+  apply / applied    a row in job_search_tracker.csv, as /apply and /outcome write it
+  outreach           job_scraper/outreach.json (gitignored)
 
 Stdlib only (http.server). Static files are in tools/dashboard/.
 """
@@ -35,6 +46,7 @@ Stdlib only (http.server). Static files are in tools/dashboard/.
 import argparse
 import contextlib
 import csv
+import functools
 import hashlib
 import json
 import os
@@ -52,12 +64,18 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import alerts  # noqa: E402
+import applications  # noqa: E402
 import company_feeds  # noqa: E402
 import fit_score  # noqa: E402
 import job_filters  # noqa: E402
 import notion_store  # noqa: E402
+import outreach  # noqa: E402
+import persona as persona_mod  # noqa: E402
+import persona_cv  # noqa: E402
 import pipeline  # noqa: E402
-from rank_state import save_state  # noqa: E402
+import reply_odds  # noqa: E402
+from rank_state import norm, save_state  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 STATIC = Path(__file__).resolve().parent / "dashboard"
@@ -82,10 +100,12 @@ DRAFT_PATTERNS = (
     ("cv", re.compile(r"^cv/main_(?!example\.)[\w.\-]+\.(pdf|tex|typ|md|txt)$")),
     ("cover_letter", re.compile(r"^cover_letters/[cC]over_(?!example\.)[\w.\-]+\.(pdf|tex|typ|md|txt)$")),
     ("email", re.compile(r"^drafts/emails/[\w.\-]+\.(md|txt|eml)$")),
+    # One-page CVs from tools/persona_cv.py, one folder per lead.
+    ("persona_cv", re.compile(r"^cv/persona/[a-z0-9_]+/cv\.(pdf|html)$")),
 )
 CONTENT_TYPES = {".pdf": "application/pdf", ".tex": "text/plain; charset=utf-8", ".typ": "text/plain; charset=utf-8",
                  ".md": "text/plain; charset=utf-8", ".txt": "text/plain; charset=utf-8",
-                 ".eml": "text/plain; charset=utf-8"}
+                 ".eml": "text/plain; charset=utf-8", ".html": "text/html; charset=utf-8"}
 STATIC_FILES = {"/": ("index.html", "text/html; charset=utf-8"),
                 "/app.js": ("app.js", "text/javascript; charset=utf-8"),
                 "/app.css": ("app.css", "text/css; charset=utf-8"),
@@ -104,6 +124,9 @@ HOST_NAME = re.compile(r"^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a
 # not, because browsers refuse to render a PDF in a sandboxed frame.
 FILE_CSP = "default-src 'none'; frame-ancestors 'self'"
 TEXT_CSP = FILE_CSP + "; sandbox"
+# A CV page carries its own styles and nothing else: no scripts, no requests, sandboxed.
+CV_HTML_CSP = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'self'; sandbox"
+OUTREACH_STATUSES = ("sent", "replied", "closed")
 
 
 class Busy(Exception):
@@ -125,6 +148,10 @@ class Workspace:
         self.fit_profile = self.root / "fit_profile.json"
         self.watchlist = self.root / "job_watchlist.json"
         self.run_lock = self.root / "job_scraper" / "pipeline.lock"
+        self.persona = self.root / "persona.json"
+        self.cv_base = self.root / "cv" / "persona"
+        self.outreach = self.root / "job_scraper" / "outreach.json"
+        self.alerts = self.root / "job_scraper" / "alerts.json"
         self.lock = threading.Lock()
         self.source = source
         self._make_store = make_store or self._notion_store
@@ -183,14 +210,17 @@ class Workspace:
             raise ValueError("seen_jobs.json holds no job entries")
         return doc, seen
 
-    def leads(self, notion: dict | None = None) -> list[dict]:
+    def leads(self, notion: dict | None = None, applied: dict | None = None, odds: dict | None = None,
+              bands: dict | None = None) -> list[dict]:
         """Every lead in seen_jobs.json; with `notion` (jobs by key), Notion's values win and
-        rows only Notion has are added."""
+        rows only Notion has are added. `applied` maps (company, role) to its tracker status, and
+        `odds` is reply_odds' model, for the lead's application and reply odds."""
         _, seen = self._load_seen()
         try:
             filters = job_filters.load_config(self.filters)
         except (OSError, ValueError):
             filters = None  # pay stays as posted; the Filters page names what's wrong
+        bands = bands or pipeline.DEFAULT_SETTINGS["fit_bands"]
         out = {}
         for key, entry in seen.items():
             if not isinstance(entry, dict):
@@ -207,6 +237,13 @@ class Workspace:
                 # The same pay in your filter's currency and period, so leads can be sorted by it.
                 "pay_mine": job_filters.pay_in_my_terms(facts.get("pay"), filters) if filters else None,
                 "role_type": facts.get("role_type"),
+                "company_quality": job_filters.company_quality(
+                    {**facts, "company": facts.get("company") or entry.get("company")}, filters)[0]
+                if filters else None,
+                "cv": self._cv_info(entry),
+                "application": (applied or {}).get((norm(entry.get("company")), norm(entry.get("title")))),
+                "reply_odds": reply_odds.odds_for(entry.get("rank_score") if isinstance(
+                    entry.get("rank_score"), (int, float)) else entry.get("fit_score"), odds or {}, bands),
             }
         for key, job in (notion or {}).items():
             # A row only Notion has: decide it there, since there's no local entry to write.
@@ -215,6 +252,28 @@ class Workspace:
             lead.update({f: job.get(f) for f in NOTION_FIELDS})
             lead["notion_url"] = job.get("page_url")
         return list(out.values())
+
+    def _cv_info(self, entry: dict) -> dict | None:
+        """The lead's built CV: its files (as /files/ paths), kind of role and match, or None."""
+        try:
+            folder = persona_cv.out_dir_for(entry, self.cv_base)
+        except ValueError:
+            return None
+        record = folder / "cv.json"
+        if not record.is_file():
+            return None
+        try:
+            cv = json.loads(record.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        rel = folder.relative_to(self.root).as_posix()
+        files = {ext: f"{rel}/cv.{ext}" for ext in ("pdf", "html") if (folder / f"cv.{ext}").is_file()}
+        match = cv.get("match") if isinstance(cv.get("match"), dict) else {}
+        tailoring = cv.get("tailoring") if isinstance(cv.get("tailoring"), dict) else {}
+        return {"files": files, "archetype": cv.get("archetype"), "built": cv.get("built"),
+                "projects": [p.get("name") for p in cv.get("projects") or [] if isinstance(p, dict)],
+                "covered": match.get("covered") or [], "missing": match.get("missing") or [],
+                "tailored_by": tailoring.get("by"), "rejected": len(tailoring.get("rejected") or [])}
 
     def applications(self) -> list[dict]:
         if not self.tracker.is_file():
@@ -262,7 +321,33 @@ class Workspace:
                     "modified": datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).strftime("%Y-%m-%d"),
                     "mark": (marks.get(rel) or {}).get("mark"),
                 })
+        if self.cv_base.is_dir():
+            for folder in sorted(self.cv_base.iterdir()):
+                title = self._cv_title(folder)
+                for name in ("cv.pdf", "cv.html"):
+                    path = folder / name
+                    rel = path.relative_to(self.root).as_posix() if path.is_file() else ""
+                    if rel and self.draft_kind(rel) and not path.is_symlink():
+                        found.append({
+                            "path": rel, "kind": "persona_cv", "name": f"{folder.name} {name}", "group": folder.name,
+                            "title": title,
+                            "format": path.suffix.lstrip(".").lower(),
+                            "modified": datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).strftime(
+                                "%Y-%m-%d"),
+                            "mark": (marks.get(rel) or {}).get("mark"),
+                        })
+                        break  # the PDF when there is one, else the page
         return found
+
+    @staticmethod
+    def _cv_title(folder: Path) -> str | None:
+        """"Company · Role" from a built CV's record, for the Drafts list; None if it can't be read."""
+        try:
+            job = json.loads((folder / "cv.json").read_text(encoding="utf-8")).get("job") or {}
+        except (OSError, ValueError, AttributeError):
+            return None
+        parts = [str(job.get(k) or "").strip()[:120] for k in ("company", "title")] if isinstance(job, dict) else []
+        return " · ".join(p for p in parts if p) or None
 
     def filters_view(self) -> dict:
         # A value the checks refuse still shows, so it can be fixed; an unreadable file can't be saved over.
@@ -333,6 +418,58 @@ class Workspace:
                 "choices": {"companies.ats": list(company_feeds.ATS_NAMES),
                             "companies.region": list(company_feeds.LEVER_REGIONS)}}
 
+    def _settings(self) -> dict:
+        """The pipeline settings, or the defaults when the file is missing or broken."""
+        try:
+            return pipeline.load_settings(self.pipeline_settings)
+        except ValueError:
+            return pipeline._merge(pipeline.DEFAULT_SETTINGS, {})
+
+    def persona_view(self) -> dict:
+        if not self.persona.is_file():
+            return {"exists": False}
+        try:
+            persona = persona_mod.load(self.persona)
+        except ValueError as exc:
+            return {"exists": True, "error": str(exc)[:500]}
+        shown = [p for p in persona["projects"] if not p["hide"]]
+        return {"exists": True, "name": persona["name"], "github_user": persona["rules"]["github_user"],
+                "projects": len(shown), "with_highlights": sum(1 for p in shown if p["highlights"]),
+                "hidden": len(persona["projects"]) - len(shown)}
+
+    def outreach_view(self, settings: dict, leads: list) -> dict:
+        try:
+            view = outreach.view(self.outreach, settings.get("outreach"))
+        except ValueError as exc:
+            return {"items": [], "due": {}, "error": str(exc)}
+        deadlines = {lead["key"]: lead.get("deadline") for lead in leads if lead.get("deadline")}
+        view["due"] = outreach.due(self.outreach, settings.get("outreach"), deadlines=deadlines)
+        return view
+
+    def alerts_view(self) -> list:
+        return [a for a in alerts.load(self.alerts)["alerted"] if isinstance(a, dict)][-20:][::-1]
+
+    @staticmethod
+    def kpis(leads: list, apps: list, out: dict, odds: dict, today: date) -> dict:
+        """The numbers across the top of the dashboard."""
+        week = date.fromordinal(today.toordinal() - 7).isoformat()
+        statuses = [str(a.get("status") or "").strip().lower().replace(" ", "_") for a in apps]
+        submitted = [s for s in statuses if s and s not in ("drafted", "withdrawn")]
+        due = out.get("due") or {}
+        return {
+            "leads": len(leads),
+            "new_this_week": sum(1 for lead in leads if str(lead.get("first_seen") or "") >= week),
+            "passing": sum(1 for lead in leads if lead.get("filter_verdict") == "pass"),
+            "shortlisted": sum(1 for lead in leads if lead.get("user_decision") == "shortlist"),
+            "cvs": sum(1 for lead in leads if lead.get("cv")),
+            "drafted": statuses.count("drafted"),
+            "applied": len(submitted),
+            "interviews": sum(1 for s in statuses if s in ("interview", "offer", "hired", "offer_declined")),
+            "reply_rate": odds.get("overall") if odds.get("ready") else None,
+            "outreach_sent": sum(1 for i in out.get("items", []) if i.get("status") in ("sent", "replied")),
+            "follow_ups_due": len(due.get("follow_ups") or []),
+        }
+
     def snapshot(self, fresh: bool = False) -> dict:
         source = {"kind": self.source}
         notion = None
@@ -340,10 +477,61 @@ class Workspace:
             notion, error = self.notion_jobs(fresh)
             if error:
                 source["error"] = error
-        return {"leads": self.leads(notion), "applications": self.applications(), "drafts": self.drafts(),
+        settings = self._settings()
+        apps = self.applications()
+        applied = {(norm(a.get("company")), norm(a.get("role"))): a.get("status") for a in apps}
+        try:
+            odds = reply_odds.model(apps, settings["fit_bands"])
+        except (TypeError, ValueError):
+            odds = {"ready": False}
+        leads = self.leads(notion, applied, odds, settings["fit_bands"])
+        out = self.outreach_view(settings, leads)
+        today = date.today()
+        return {"leads": leads, "applications": apps, "drafts": self.drafts(),
                 "filters": self.filters_view(), "pipeline": self.pipeline_view(),
                 "fit_profile": self.fit_profile_view(), "watchlist": self.watchlist_view(),
-                "source": source, "today": date.today().isoformat()}
+                "outreach": out, "alerts": self.alerts_view(), "persona": self.persona_view(),
+                "reply_odds": odds, "kpis": self.kpis(leads, apps, out, odds, today),
+                "source": source, "today": today.isoformat()}
+
+    # -- CVs, applying and outreach (local files only; nothing is sent)
+    def build_cv(self, key: str, claude: bool = False) -> dict:
+        ask, settings = None, None
+        if claude:
+            settings = self._settings()
+            if not settings["tailoring"]["enabled"]:
+                raise ValueError("turn on Claude tailoring on the Search page first")
+            ask = functools.partial(pipeline.ask_claude, step="tailoring")
+        with self.lock:
+            report = persona_cv.build(key, state=self.state, persona_path=self.persona, base=self.cv_base,
+                                      ask_model=ask, settings=settings)
+        entry = self._load_seen()[1].get(key) or {}
+        return {"cv": self._cv_info(entry), "pages": report["pages"], "over_page_limit": report["over_page_limit"],
+                "tailoring": report["tailoring"]}
+
+    def apply_lead(self, key: str, confirm_review: bool = False) -> dict:
+        with self.lock:
+            return applications.prepare(key, state=self.state, tracker=self.tracker, cv_base=self.cv_base,
+                                        root=self.root, confirm_review=bool(confirm_review))
+
+    def mark_applied(self, key: str) -> dict:
+        with self.lock:
+            return applications.mark_applied(key, state=self.state, tracker=self.tracker)
+
+    def add_outreach(self, item) -> dict:
+        with self.lock:
+            return outreach.add(self.outreach, item)
+
+    def mark_outreach(self, item_id, status, follow_up=None) -> dict:
+        if status not in OUTREACH_STATUSES:
+            raise ValueError("status must be sent, replied or closed")
+        with self.lock:
+            return outreach.mark(self.outreach, item_id, status, self._settings().get("outreach"),
+                                 follow_up=follow_up if isinstance(follow_up, int) else None)
+
+    def draft_follow_ups(self) -> dict:
+        with self.lock:
+            return outreach.due(self.outreach, self._settings().get("outreach"), write=True)
 
     # -- writing (each one a local file change, nothing else)
     def set_decision(self, key: str, decision) -> dict:
@@ -645,7 +833,7 @@ def make_handler(ws: Workspace, token: str, port_ref: dict, allowed_hosts: tuple
                 if target is None:
                     return self._error(HTTPStatus.NOT_FOUND, "no such draft")
                 ctype = CONTENT_TYPES.get(target.suffix.lower(), "text/plain; charset=utf-8")
-                csp = FILE_CSP if target.suffix.lower() == ".pdf" else TEXT_CSP
+                csp = {".pdf": FILE_CSP, ".html": CV_HTML_CSP}.get(target.suffix.lower(), TEXT_CSP)
                 return self._send(HTTPStatus.OK, target.read_bytes(), ctype, csp=csp,
                                   extra={"Content-Disposition": "inline"})
             return self._error(HTTPStatus.NOT_FOUND, "not found")
@@ -685,6 +873,18 @@ def make_handler(ws: Workspace, token: str, port_ref: dict, allowed_hosts: tuple
                     result = ws.save_fit_profile(data.get("profile"))
                 elif path == "/api/settings/watchlist":
                     result = ws.save_watchlist(data.get("companies"))
+                elif path == "/api/cv/build":
+                    result = ws.build_cv(str(data.get("key")), data.get("claude") is True)
+                elif path == "/api/apply":
+                    result = ws.apply_lead(str(data.get("key")), data.get("confirm_review") is True)
+                elif path == "/api/apply/applied":
+                    result = ws.mark_applied(str(data.get("key")))
+                elif path == "/api/outreach/add":
+                    result = ws.add_outreach(data.get("item"))
+                elif path == "/api/outreach/mark":
+                    result = ws.mark_outreach(data.get("id"), data.get("status"), data.get("follow_up"))
+                elif path == "/api/outreach/follow-ups":
+                    result = ws.draft_follow_ups()
                 else:
                     return self._error(HTTPStatus.NOT_FOUND, "not found")
             except LookupError as exc:
@@ -693,6 +893,8 @@ def make_handler(ws: Workspace, token: str, port_ref: dict, allowed_hosts: tuple
                 return self._error(HTTPStatus.CONFLICT, str(exc))
             except (ValueError, TypeError, UnicodeDecodeError) as exc:
                 return self._error(HTTPStatus.BAD_REQUEST, str(exc))
+            except RuntimeError as exc:  # Typst failed to compile a CV
+                return self._error(HTTPStatus.INTERNAL_SERVER_ERROR, str(exc)[:400])
             except OSError as exc:
                 return self._error(HTTPStatus.INTERNAL_SERVER_ERROR, f"could not write the file: {exc.strerror or exc}")
             return self._json(HTTPStatus.OK, result)

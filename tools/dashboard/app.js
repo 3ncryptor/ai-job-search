@@ -12,12 +12,12 @@ const toastEl = document.getElementById("toast");
 // Below this width a list and its details take turns on screen (app.css has the same width).
 const narrow = window.matchMedia("(max-width: 1180px)");
 const MOD = /Mac|iPhone|iPad/.test(navigator.platform || "") ? "⌘" : "Ctrl";
-const VIEWS = ["leads", "applications", "drafts", "filters", "search", "skills", "companies"];
+const VIEWS = ["leads", "applications", "drafts", "outreach", "filters", "search", "skills", "companies"];
 const SETTINGS_VIEWS = new Set(["filters", "search", "skills", "companies"]);
 
 const ui = {
   view: "leads", sub: "active", query: "",
-  lead: null, app: null, draft: null, last: null, fit: "any", sort: "match", dirty: false,
+  lead: null, app: null, draft: null, msg: null, last: null, fit: "any", sort: "match", dirty: false, busy: false,
   detail: false, reveal: false,
   overlay: null, pq: "", pi: 0,
 };
@@ -455,8 +455,10 @@ function leadDetail(l) {
         : [btn("Shortlist", "S", () => decide(l, "shortlist"), "primary"), btn("Skip", "X", () => decide(l, "skip"))],
       postingButton(l.url), notionButton(l.notion_url)),
     l.only_in_notion ? el("p", { class: "muted", text: "This row is only in Notion, so set its Decision there." }) : null,
+    l.only_in_notion ? null : cvSection(l),
     props([
       ["Status", [st(g.kind, g.label), g.label]],
+      ["Application", l.application ? cap(l.application) : null],
       ["Remote", remotePill(l.remote_label, "inline")],
       ["Location", l.location],
       ["Pay", leadPay(l) ? [leadPay(l), payMineText(l)].filter(Boolean).join(" · ") : "Not listed"],
@@ -465,6 +467,8 @@ function leadDetail(l) {
         ? [fitMeter(l.fit_score, l.fit), l.fit_basis === "jd" ? "from the job description" : "from keywords"]
         : fitMeter(null, null, true)],
       ["Rank", l.rank_score != null ? [prio(l.rank_score), `${l.rank_score}${l.rank_verdict ? " · " + l.rank_verdict : ""}`] : "Not ranked yet"],
+      ["Company quality", typeof l.company_quality === "number" ? `${l.company_quality} of 100` : "Unknown"],
+      ["Reply odds", l.reply_odds ? `About ${l.reply_odds.odds}% (${l.reply_odds.n} of your ${l.reply_odds.band}-fit applications so far)` : null],
       ["Posted", longDate(l.posted_date)],
       ["First seen", longDate(l.first_seen)],
       ["Deadline", longDate(l.deadline)],
@@ -502,8 +506,237 @@ function renderLeads() {
         el("span", { class: "i i-filters", "aria-hidden": "true" }), "Display"),
       btn("Add a lead", "N", openAddLead, "primary")),
     tabs("Lead views", LEAD_VIEWS.map(([key, label]) => [`#leads/${key}`, label, key === ui.sub, counts[key]])),
+    kpiStrip(), alertsBanner(),
     el("div", { class: `body split${ui.detail && current ? " show-detail" : ""}` },
       el("div", { class: "pane", id: "pane" }, pane), leadDetail(current)),
+  ];
+}
+
+// ---------- the numbers, alerts, CVs and applying ----------
+function kpiStrip() {
+  const k = data.kpis;
+  if (!k) return null;
+  const items = [
+    ["Leads", k.leads, `${k.new_this_week} new this week`],
+    ["Pass your filters", k.passing, null],
+    ["Shortlisted", k.shortlisted, null],
+    ["CVs built", k.cvs, null],
+    ["Applied", k.applied, k.drafted ? `${k.drafted} to submit` : null],
+    ["Interviews", k.interviews, k.reply_rate != null ? `${k.reply_rate}% reply rate` : null],
+    ["Cold emails", k.outreach_sent, k.follow_ups_due ? `${k.follow_ups_due} follow-up${k.follow_ups_due === 1 ? "" : "s"} due` : null],
+  ];
+  return el("section", { class: "kpis", "aria-label": "Your numbers" }, items.map(([label, n, sub]) =>
+    el("div", { class: "kpi" }, el("span", { class: "kpi-n num", text: String(n ?? 0) }),
+      el("span", { class: "kpi-l", text: label }), sub ? el("span", { class: "kpi-s", text: sub }) : null)));
+}
+
+function alertsBanner() {
+  const recent = (data.alerts || []).filter((a) => a.date && a.date >= isoDaysAgo(7));
+  if (!recent.length) return null;
+  return el("section", { class: "banner", "aria-label": "Strong matches" },
+    el("span", { class: "banner-t", text: `${recent.length} strong match${recent.length === 1 ? "" : "es"} this week:` }),
+    recent.slice(0, 4).map((a) => el("button", {
+      type: "button", class: "linkish", onclick: () => { ui.lead = a.key; ui.reveal = true; if (narrow.matches) ui.detail = true; render(); },
+    }, `${a.title} at ${a.company} (${a.score})`)));
+}
+
+function isoDaysAgo(days) {
+  const d = new Date(data.today + "T00:00:00");
+  d.setDate(d.getDate() - days);
+  return d.toISOString().slice(0, 10);
+}
+
+function fileHref(path) {
+  return "/files/" + String(path).split("/").map(encodeURIComponent).join("/");
+}
+
+// The kind of role a CV was built for (tools/persona_cv.py ARCHETYPES), with its article.
+const ARCHETYPE_LABEL = {
+  ai: "an AI", backend: "a backend", fullstack: "a full-stack", data: "a data", devops: "a DevOps",
+  security: "a security", general: "a general",
+};
+
+function cvSection(l) {
+  const cv = l.cv;
+  const persona = data.persona || {};
+  if (!persona.exists) {
+    return el("section", { class: "d-sec" }, el("h3", { text: "CV for this job" }),
+      el("p", { class: "muted", text: "Create persona.json (python3 tools/persona.py init) to build one-page CVs here. PERSONA_CV.md explains it." }));
+  }
+  if (persona.error) {
+    return el("section", { class: "d-sec" }, el("h3", { text: "CV for this job" }),
+      el("p", { class: "warn-text", text: `persona.json needs fixing first: ${persona.error}` }));
+  }
+  const tailoring = ((data.pipeline || {}).config || {}).tailoring || {};
+  const applied = String(l.application || "").toLowerCase();
+  const open = cv && (cv.files.pdf || cv.files.html);
+  return el("section", { class: "d-sec" }, el("h3", { text: "CV for this job" }),
+    cv ? el("p", { class: "muted", text: `Built ${longDate(cv.built) || ""} for ${ARCHETYPE_LABEL[cv.archetype] || "this"} role, with ${cv.projects.join(", ")}.` +
+      (cv.missing.length ? ` It doesn't show: ${cv.missing.join(", ")}.` : "") +
+      (cv.tailored_by === "claude" ? " Reworded by Claude, checked against your persona." : "") +
+      (cv.rejected ? ` ${cv.rejected} reworded line${cv.rejected === 1 ? " was" : "s were"} refused and yours kept.` : "") }) : null,
+    el("div", { class: "d-actions" },
+      btn(cv ? "Rebuild CV" : "Build CV", null, () => buildCv(l, false), cv ? null : "primary"),
+      tailoring.enabled ? btn("Build with Claude", null, () => buildCv(l, true)) : null,
+      open ? el("a", { class: "btn ghost", href: fileHref(open), target: "_blank", rel: "noopener" },
+        "Open CV", el("span", { class: "ext", "aria-hidden": "true", text: "↗" })) : null,
+      cv && !applied ? btn("Apply", null, () => applyLead(l, false), "primary") : null,
+      applied === "drafted" ? btn("I've submitted it", null, () => markApplied(l), "primary") : null,
+      applied && applied !== "drafted" ? el("span", { class: "pill", text: cap(applied) }) : null),
+    cv && !applied ? el("p", { class: "faint", text: "Apply records it in your tracker and opens the posting. You submit it there yourself; nothing is sent from here." }) : null);
+}
+
+async function guarded(label, work) {
+  if (ui.busy) return;
+  ui.busy = true;
+  toast(label);
+  try {
+    await work();
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    ui.busy = false;
+  }
+}
+
+function buildCv(l, claude) {
+  return guarded(claude ? "Building the CV with Claude…" : "Building the CV…", async () => {
+    const r = await api("/api/cv/build", { key: l.key, claude });
+    await load();
+    toast(r.over_page_limit ? `CV built, but it runs to ${r.pages} pages. Trim your persona's highlights.`
+      : `CV built for ${l.company || "this job"}.`, r.over_page_limit);
+  });
+}
+
+function applyLead(l, confirmed) {
+  return guarded("Recording the application…", async () => {
+    const r = await api("/api/apply", { key: l.key, confirm_review: confirmed });
+    if (r.needs_confirmation) {
+      ui.busy = false;
+      if (window.confirm(`Apply anyway? ${cap(r.why)}.`)) await applyLead(l, true);
+      return;
+    }
+    const href = safeUrl(r.apply_url);
+    if (href) window.open(href, "_blank", "noopener,noreferrer");
+    await load();
+    toast(`Recorded as drafted. Submit it on the posting, then press "I've submitted it".`);
+  });
+}
+
+function markApplied(l) {
+  return guarded("Marking it submitted…", async () => {
+    await api("/api/apply/applied", { key: l.key });
+    await load();
+    toast(`Marked ${l.company || "it"} as applied, dated today.`);
+  });
+}
+
+// ---------- outreach ----------
+const MSG_GROUPS = [
+  ["due", "Follow-up due", "review"], ["draft", "Drafts to send", "active"], ["sent", "Sent, waiting", "pass"],
+  ["replied", "Replied", "done"], ["closed", "Closed", "skip"],
+];
+
+function outreachItems() {
+  const out = (data && data.outreach) || {};
+  const q = ui.query.toLowerCase();
+  return (out.items || []).filter((m) => !q || [m.company, (m.contact || {}).name, m.subject].join(" ").toLowerCase().includes(q));
+}
+
+function msgGroup(m) {
+  const due = ((data.outreach || {}).due || {}).follow_ups || [];
+  if (m.status === "sent" && due.some((d) => d.id === m.id)) return "due";
+  return m.status;
+}
+
+function msgRow(m) {
+  const g = MSG_GROUPS.find((x) => x[0] === msgGroup(m)) || MSG_GROUPS[1];
+  return row(ui.msg === m.id, () => { ui.msg = m.id; if (narrow.matches) ui.detail = true; render(); },
+    st(g[2], g[1]),
+    el("span", { class: "r-title", text: m.company || "Company" }),
+    el("span", { class: "r-sub", text: [(m.contact || {}).name, m.kind === "referral" ? "referral ask" : "cold email"].filter(Boolean).join(" · ") }),
+    el("span", { class: "r-fill" }),
+    el("span", { class: "r-date", text: shortDate(m.sent_on || m.created) }));
+}
+
+async function markMsg(m, status, followUp) {
+  return guarded("Saving…", async () => {
+    await api("/api/outreach/mark", { id: m.id, status, follow_up: followUp });
+    await load();
+    toast(status === "sent" ? "Marked sent. A follow-up is drafted when one is due." : `Marked ${status}.`);
+  });
+}
+
+// Copies the address, subject and text, so you paste it into your own mail app and send it there.
+function copyButton(m, part, label) {
+  const c = m.contact || {};
+  const subject = part.subject || m.subject;
+  const text = [c.email ? `To: ${c.email}` : null, subject ? `Subject: ${subject}` : null, "", part.body || ""]
+    .filter((x) => x !== null).join("\n");
+  return btn(label, null, async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast("Copied. Paste it into your mail app and send it there.");
+    } catch (_) {
+      toast("Your browser didn't allow copying. Select the draft text instead.", true);
+    }
+  }, "primary");
+}
+
+function msgDetail(m) {
+  if (!m) return el("aside", { class: "detail blank" }, "Select a message to see it.");
+  const c = m.contact || {};
+  const source = safeUrl(c.source);
+  return el("aside", { class: "detail", "aria-label": "Message" },
+    el("div", { class: "d-top" }, backButton("Outreach"), avatar(m.company), el("span", { text: m.company || "" })),
+    el("h2", { class: "d-title", text: m.subject || (m.kind === "referral" ? "Referral ask" : "Cold email") }),
+    el("div", { class: "d-actions" },
+      m.status === "draft" ? [copyButton(m, m, "Copy draft"), btn("Mark sent", null, () => markMsg(m, "sent"))] : null,
+      m.status === "sent" ? btn("They replied", null, () => markMsg(m, "replied"), "primary") : null,
+      m.status !== "closed" ? btn("Close", null, () => markMsg(m, "closed")) : null),
+    props([
+      ["To", [c.name, c.role].filter(Boolean).join(", ") || null],
+      ["Address", c.email],
+      ["Found on", source ? el("a", { href: source, target: "_blank", rel: "noopener noreferrer", text: source }) : null],
+      ["Kind", m.kind === "referral" ? "Referral ask" : "Cold email"],
+      ["Status", cap(m.status)],
+      ["Drafted", longDate(m.created)], ["Sent", longDate(m.sent_on)], ["Replied", longDate(m.replied_on)],
+      ["Deadline", longDate(m.deadline)],
+    ]),
+    bullets("Check before sending", m.warnings),
+    m.body ? el("section", { class: "d-sec" }, el("h3", { text: "Draft" }), el("pre", { class: "msg-body", text: m.body })) : null,
+    (m.follow_ups || []).map((f, i) => el("section", { class: "d-sec" },
+      el("h3", { text: `Follow-up ${i + 1}${f.sent_on ? ", sent " + longDate(f.sent_on) : ""}` }),
+      el("pre", { class: "msg-body", text: f.body || "" }),
+      f.sent_on || m.status !== "sent" ? null : el("div", { class: "d-actions" },
+        copyButton(m, f, "Copy follow-up"), btn("Mark sent", null, () => markMsg(m, "sent", i))))),
+    el("p", { class: "faint", text: "Nothing is sent from here: copy the draft into your own mail app, send it there, then mark it sent." }));
+}
+
+function renderOutreach() {
+  const out = data.outreach || {};
+  const due = out.due || {};
+  const draftDue = btn("Draft due follow-ups", null, () => guarded("Drafting follow-ups…", async () => {
+    const r = await api("/api/outreach/follow-ups", {});
+    await load();
+    toast(r.follow_ups.length ? `${r.follow_ups.length} follow-up${r.follow_ups.length === 1 ? "" : "s"} ready.` : "No follow-ups are due.");
+  }));
+  const nudges = (due.apply_anyway || []).map((n) => `${n.company}: ${n.days_left < 0 ? "the deadline has passed" : `${n.days_left} day${n.days_left === 1 ? "" : "s"} left`} and no referral yet, so apply without waiting.`);
+  if (!(out.items || []).length) {
+    return [topbar(["Outreach"]), el("div", { class: "body" }, empty("pass", "No cold emails or referral asks yet",
+      out.error || "Run /coldmail <company> in Claude Code to draft one. Drafts show up here to copy into your mail app."))];
+  }
+  const list = outreachItems();
+  if (!list.some((m) => m.id === ui.msg)) ui.msg = list.length ? list[0].id : null;
+  const current = list.find((m) => m.id === ui.msg) || null;
+  return [
+    topbar(["Outreach"], el("span", { class: "top-note", text: `${due.sent_today || 0} of ${due.daily_cap || 10} sent today` }),
+      searchBox("Search outreach"), draftDue),
+    nudges.length ? el("section", { class: "banner warn" }, el("ul", {}, nudges.map((n) => el("li", { text: n })))) : null,
+    el("div", { class: `body split${ui.detail && current ? " show-detail" : ""}` },
+      el("div", { class: "pane", id: "pane" }, list.length ? groupedList("Outreach", list, msgGroup, MSG_GROUPS, msgRow)
+        : empty("all", "No matches", "Try another word, or clear the search.")),
+      msgDetail(current)),
   ];
 }
 
@@ -592,8 +825,8 @@ function renderApplications() {
 }
 
 // ---------- drafts ----------
-const KIND_LABEL = { cv: "CV", cover_letter: "Cover letter", email: "Email" };
-const KIND_ORDER = { cv: 0, cover_letter: 1, email: 2 };
+const KIND_LABEL = { cv: "CV", cover_letter: "Cover letter", email: "Email", persona_cv: "One-page CV" };
+const KIND_ORDER = { cv: 0, persona_cv: 0, cover_letter: 1, email: 2 };
 const MARK = { approved: ["done", "Approved"], rejected: ["skip", "Rejected"] };
 
 // "northwind-labs_ml-intern_founder" -> "Northwind Labs · ml intern · founder"
@@ -643,7 +876,7 @@ function draftPreview(d) {
   const src = "/files/" + d.path.split("/").map(encodeURIComponent).join("/");
   const [kind, label] = markInfo(d.mark);
   let body;
-  if (d.format === "pdf") {
+  if (d.format === "pdf" || d.format === "html") {
     body = el("iframe", { src, title: d.name });
   } else {
     body = el("pre", { text: "Loading…" });
@@ -661,14 +894,15 @@ function draftPreview(d) {
 function renderDrafts() {
   if (!data.drafts.length) {
     return [topbar(["Drafts"]), el("div", { class: "body" }, empty("pass", "No drafts yet",
-      "Tailored CVs (cv/main_*), cover letters (cover_letters/cover_*) and email drafts (drafts/emails/) show up here."))];
+      "Tailored CVs (cv/main_* and cv/persona/), cover letters (cover_letters/cover_*) and email drafts (drafts/emails/) show up here."))];
   }
   const list = orderedDrafts();
   if (!list.some((d) => d.path === ui.draft)) ui.draft = (list.find((d) => d.format === "pdf") || list[0]).path;
   const current = list.find((d) => d.path === ui.draft);
-  const groups = [...new Set(list.map((d) => d.group))].map((g) => [g, groupName(g), null]);
+  const titles = Object.fromEntries(list.filter((d) => d.title).map((d) => [d.group, d.title]));
+  const groups = [...new Set(list.map((d) => d.group))].map((g) => [g, titles[g] || groupName(g), null]);
   return [
-    topbar(["Drafts", groupName(current.group)],
+    topbar(["Drafts", current.title || groupName(current.group)],
       btn("Approve", "A", () => markDraft(current, current.mark === "approved" ? null : "approved"), null, current.mark === "approved"),
       btn("Reject", "R", () => markDraft(current, current.mark === "rejected" ? null : "rejected"), null, current.mark === "rejected")),
     el("div", { class: `body drafts${ui.detail ? " show-detail" : ""}` },
@@ -702,6 +936,8 @@ const FILTER_FORM = [
     ["pay.currency", "Currency", "text", "USD"],
     ["pay.period", "Per", "select"],
     ["pay.keep_unlisted", "Keep roles that list no pay", "bool"],
+    ["pay.quality_exception_at", "Hold, not drop, a job under your floor when its company quality is at least", "number",
+      "0 to 100; blank to let the floor decide alone. Held jobs come to you to weigh, never straight through"],
     ["pay.rates_to_usd", "Exchange rates to USD", "json"],
   ]],
   ["Role and company", [
@@ -710,6 +946,7 @@ const FILTER_FORM = [
     ["role.max_duration_months", "Longest length in months", "number"],
     ["company.yc_only", "Y Combinator companies only", "bool"],
     ["company.stages", "Company stages", "checks"],
+    ["company.tiers", "Your rating of companies you know (top, strong, known or weak)", "json"],
   ]],
   ["Fit and freshness", [
     ["skills.keywords", "Skills to look for", "list", "python, react"],
@@ -766,6 +1003,23 @@ function searchForm(config) {
       ["notion.enabled", "Sync to your Notion database after each run", "bool", "Needs NOTION_TOKEN and setup (NOTION_STORE.md)"],
       ["notion.include_failed", "Also sync postings your filters failed", "bool"],
     ]],
+    ["Claude tailoring your CVs", [
+      ["tailoring.enabled", "Let Claude Code reword a CV when you build one", "bool",
+        "Only from your persona, with no tools; any line that adds a number, skill or name you never wrote is refused and yours kept (PERSONA_CV.md)"],
+      ["tailoring.timeout_seconds", "Seconds one tailoring may take", "number"],
+    ]],
+    ["Cold emails and referrals", [
+      ["outreach.follow_up_after_days", "Draft a follow-up after this many days with no reply", "number"],
+      ["outreach.max_follow_ups", "Follow-ups per cold email", "number"],
+      ["outreach.daily_cap", "First emails you can mark sent in a day", "number"],
+      ["outreach.referral_apply_anyway_days", "Say to apply anyway when a referral ask has this many days left", "number"],
+    ]],
+    ["Alerts", [
+      ["alerts.enabled", "Alert me to strong matches after each run", "bool",
+        "A job that passes your filters with a fit score or rank of at least the number below"],
+      ["alerts.min_score", "Alert from this score", "number"],
+      ["alerts.ntfy_url", "Send them to my phone through this ntfy topic", "text", "https://ntfy.sh/a-long-name-only-you-know"],
+    ]],
   ];
 }
 
@@ -808,7 +1062,7 @@ const SETTINGS = {
       : "No pipeline_settings.json yet, so these are the defaults. Saving creates the file."),
     note: (v) => {
       const cmd = (step) => ((v.config[step] || {}).command || []).join(" ");
-      return `Claude Code is started with: ${cmd("web_search")} to search, ${cmd("ranking")} to rank, and ${cmd("reading")} to read. Those change only by hand in the file.`;
+      return `Claude Code is started with: ${cmd("web_search")} to search, ${cmd("ranking")} to rank, ${cmd("reading")} to read, and ${cmd("tailoring")} to tailor a CV. Those change only by hand in the file.`;
     },
     save: async (config) => {
       const added = String(config._new_portal || "").trim();
@@ -1018,6 +1272,7 @@ const NAV = [
   ["leads", "Leads", "leads", "1"],
   ["applications", "Applications", "apps", "2"],
   ["drafts", "Drafts", "drafts", "3"],
+  ["outreach", "Outreach", "apps", "8"],
 ];
 const SETTINGS_NAV = [
   ["filters", "Filters", "filters", "4"],
@@ -1027,7 +1282,8 @@ const SETTINGS_NAV = [
 ];
 
 function renderSide() {
-  const counts = data ? { leads: data.leads.length, applications: data.applications.length, drafts: data.drafts.length } : {};
+  const counts = data ? { leads: data.leads.length, applications: data.applications.length, drafts: data.drafts.length,
+    outreach: (data.outreach && data.outreach.items || []).length } : {};
   const leadCount = (buckets) => (data ? data.leads.filter((l) => buckets.includes(leadBucket(l))).length : "");
   side.replaceChildren(
     el("div", { class: "ws" }, el("span", { class: "ws-mark", "aria-hidden": "true", text: "J" }), el("span", { text: "Job search" })),
@@ -1256,6 +1512,7 @@ function move(delta) {
   if (ui.view === "leads") step(visibleLeads(), "lead", (l) => l.key, delta);
   else if (ui.view === "applications") step(visibleApps(), "app", appKey, delta);
   else if (ui.view === "drafts") step(orderedDrafts(), "draft", (d) => d.path, delta);
+  else if (ui.view === "outreach") step(outreachItems(), "msg", (m) => m.id, delta);
 }
 
 document.addEventListener("keydown", (e) => {
@@ -1273,7 +1530,7 @@ document.addEventListener("keydown", (e) => {
   if (t && t.closest && t.closest("input, textarea, select, [contenteditable]")) return;
   const onPage = t === document.body || t === document.documentElement || (t.classList && t.classList.contains("row"));
   const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
-  const go = { 1: "leads", 2: "applications", 3: "drafts", 4: "filters", 5: "search", 6: "skills", 7: "companies" }[key];
+  const go = { 1: "leads", 2: "applications", 3: "drafts", 4: "filters", 5: "search", 6: "skills", 7: "companies", 8: "outreach" }[key];
   if (go) { location.hash = go; return; }
   if (key === "?") { e.preventDefault(); openHelp(); return; }
   if (key === "/") {
@@ -1319,8 +1576,9 @@ function render() {
   const here = `${ui.view}/${ui.sub}`;
   const sameView = main.dataset.view === here;
 
-  const views = { leads: renderLeads, applications: renderApplications, drafts: renderDrafts };
-  main.replaceChildren(...(SETTINGS_VIEWS.has(ui.view) ? renderSettings(ui.view) : views[ui.view]()));
+  const views = { leads: renderLeads, applications: renderApplications, drafts: renderDrafts, outreach: renderOutreach };
+  // A view leaves out a part it has nothing for (no alerts, say) as null.
+  main.replaceChildren(...(SETTINGS_VIEWS.has(ui.view) ? renderSettings(ui.view) : views[ui.view]()).filter(Boolean));
   main.dataset.view = here;
 
   const pane = document.getElementById("pane");
