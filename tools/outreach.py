@@ -205,8 +205,14 @@ def mark(path: Path, item_id: str, status: str, settings: dict | None = None, to
     return item
 
 
+def _contact(item: dict) -> dict:
+    """The item's contact, or {} when a hand edit left something else there."""
+    contact = item.get("contact")
+    return contact if isinstance(contact, dict) else {}
+
+
 def _first_name(item: dict) -> str:
-    name = (item.get("contact") or {}).get("name") or ""
+    name = str(_contact(item).get("name") or "")
     return name.split()[0] if name.split() else "there"
 
 
@@ -234,7 +240,9 @@ def due(path: Path, settings: dict | None = None, today: date | None = None, wri
             continue
         if item.get("kind") == "cold_email" and item.get("status") == "sent" and item.get("sent_on"):
             ups = item.setdefault("follow_ups", [])
-            last = max([u.get("sent_on") or "" for u in ups] + [item["sent_on"]])
+            if not isinstance(ups, list) or not all(isinstance(u, dict) for u in ups):
+                continue  # a hand edit broke this one; the rest still count
+            last = max([str(u.get("sent_on") or "") for u in ups] + [str(item["sent_on"])])
             unsent = [u for u in ups if not u.get("sent_on")]
             try:
                 waited = (today - date.fromisoformat(last)).days
@@ -251,7 +259,7 @@ def due(path: Path, settings: dict | None = None, today: date | None = None, wri
         elif item.get("kind") == "referral" and item.get("status") in ("draft", "sent"):
             deadline = item.get("deadline") or (deadlines or {}).get(item.get("job_key"))
             try:
-                left = (date.fromisoformat(deadline) - today).days if deadline else None
+                left = (date.fromisoformat(str(deadline)) - today).days if deadline else None
             except ValueError:
                 left = None
             if left is not None and left <= cfg["referral_apply_anyway_days"]:
@@ -265,24 +273,31 @@ def due(path: Path, settings: dict | None = None, today: date | None = None, wri
 
 def mailto(item: dict, follow_up: int | None = None) -> str | None:
     """A mailto: link that opens your mail app with the draft filled in, or None with no address."""
-    email = (item.get("contact") or {}).get("email") or ""
+    email = str(_contact(item).get("email") or "")
     if not EMAIL.match(email):
         return None
     text = item if follow_up is None else (item.get("follow_ups") or [{}])[follow_up]
+    if not isinstance(text, dict):
+        return None
     query = f"subject={quote(text.get('subject') or '', safe='')}&body={quote(text.get('body') or '', safe='')}"
     return f"mailto:{quote(email, safe='@')}?{query}"
 
 
-def view(path: Path = STORE, settings: dict | None = None, today: date | None = None) -> dict:
-    """What the dashboard shows: every item with its mail links, and what is due."""
+def view(path: Path = STORE, settings: dict | None = None, today: date | None = None,
+         links: bool = False) -> dict:
+    """What the dashboard shows: every readable item and what is due. With `links` (the CLI's list),
+    each draft also gets a mailto link; the dashboard page never carries one."""
     doc = load(path)
     items = []
     for item in doc["items"]:
         if not isinstance(item, dict):
             continue
-        shown = dict(item)
-        shown["mailto"] = mailto(item) if item.get("status") == "draft" else None
-        shown["follow_up_links"] = [mailto(item, i) for i in range(len(item.get("follow_ups") or []))]
+        shown = {**item, "contact": _contact(item),
+                 "follow_ups": [u for u in item.get("follow_ups") or [] if isinstance(u, dict)]
+                 if isinstance(item.get("follow_ups"), list) else []}
+        if links:
+            shown["mailto"] = mailto(item) if item.get("status") == "draft" else None
+            shown["follow_up_links"] = [mailto(item, i) for i in range(len(shown["follow_ups"]))]
         items.append(shown)
     return {"items": items, "due": due(path, settings, today)}
 
@@ -309,7 +324,7 @@ def main(argv=None) -> int:
         except ValueError:
             settings = None
         if args.command == "list":
-            result = view(STORE, settings)
+            result = view(STORE, settings, links=True)
         elif args.command == "add":
             result = add(STORE, json.loads(args.json.read_text(encoding="utf-8")))
         elif args.command == "due":

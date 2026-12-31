@@ -109,11 +109,27 @@ class OutreachTests(unittest.TestCase):
         self.assertEqual(query["body"], [COLD["body"]])
         self.assertIsNone(outreach.mailto({"contact": {"email": "x@y"}}))
 
-    def test_view_offers_mail_links_only_for_drafts(self):
+    def test_view_offers_mail_links_only_for_drafts_and_only_when_asked(self):
         item = self.add()
-        self.assertTrue(outreach.view(self.path, today=DAY)["items"][0]["mailto"])
+        self.assertNotIn("mailto", outreach.view(self.path, today=DAY)["items"][0])  # the dashboard's view
+        self.assertTrue(outreach.view(self.path, today=DAY, links=True)["items"][0]["mailto"])
         outreach.mark(self.path, item["id"], "sent", today=DAY)
-        self.assertIsNone(outreach.view(self.path, today=DAY)["items"][0]["mailto"])
+        self.assertIsNone(outreach.view(self.path, today=DAY, links=True)["items"][0]["mailto"])
+
+    def test_a_hand_edited_item_does_not_break_the_rest(self):
+        good = self.add()
+        outreach.mark(self.path, good["id"], "sent", today=DAY)
+        doc = json.loads(self.path.read_text(encoding="utf-8"))
+        doc["items"] += [
+            "not an item",
+            {"id": "aaaaaaaa", "kind": "cold_email", "status": "sent", "sent_on": "2026-12-01",
+             "contact": "Dana", "follow_ups": ["oops"]},
+            {"id": "bbbbbbbb", "kind": "referral", "status": "draft", "deadline": 20270101},
+        ]
+        self.path.write_text(json.dumps(doc), encoding="utf-8")
+        shown = outreach.view(self.path, today=date(2026, 12, 20))
+        self.assertEqual(len(shown["items"]), 3)
+        self.assertEqual([f["id"] for f in shown["due"]["follow_ups"]], [good["id"]])
 
     def test_settings_are_checked(self):
         for bad in ({"daily_cap": 0}, {"max_follow_ups": 9}, {"nope": 1}, {"follow_up_after_days": True}):
