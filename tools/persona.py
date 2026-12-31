@@ -18,19 +18,28 @@ list. Archived repositories are left out, and a fork comes in hidden (most
 forks hold someone else's work): unhide one you built on, such as a fork you
 extended. What you wrote on a project (its summary, highlights, dates,
 demo link, `hide`) is kept on every refresh; only the GitHub facts (description,
-language, topics, stars, last push) are updated. A project added by hand is
-refused unless rules.hand_added_projects is true.
+language, topics, stars, last push, and what its README says) are updated. A
+project added by hand is refused unless rules.hand_added_projects is true.
+
+Each repository's README is read too (one more request per repository; skip it
+with --no-readmes). Its opening sentence and its feature bullets become
+`readme`, facts a CV may show for a project you haven't written highlights for.
+They are your own words from your own repository, so a CV that uses them still
+says nothing you didn't. A README under a "Team" or "Authors" heading marks
+the project as team work, and the CV says so.
 
 Where api.github.com can't be reached directly, save the list another way and
 pass it with --repos-json, for example
-`gh api users/<name>/repos --paginate > repos.json`.
+`gh api users/<name>/repos --paginate > repos.json`, and the READMEs with
+--readmes DIR (DIR/<repository name>.md, one file per repository).
 
 Usage:
   python3 tools/persona.py init
   python3 tools/persona.py check [--persona PATH]
-  python3 tools/persona.py github --user NAME [--repos-json FILE] [--write] [--persona PATH]
+  python3 tools/persona.py github --user NAME [--repos-json FILE] [--readmes DIR | --no-readmes]
+                                  [--write] [--persona PATH]
 
-Stdlib only. The one network request is the GitHub read above.
+Stdlib only. The only network requests are the GitHub reads above.
 """
 
 import argparse
@@ -59,6 +68,12 @@ DEFAULT_RULES = {
     "github_user": "",
     # How many projects a tailored CV shows.
     "projects_per_cv": 3,
+    # Every project on a CV gets the same number of bullets: as many as every pick
+    # has, up to max_bullets, and min_bullets when more won't fit page_limit.
+    "min_bullets": 3,
+    "max_bullets": 4,
+    # Each bullet must fit on one line and fill at least this share of it.
+    "line_fill": 0.85,
     # A project that isn't a public GitHub repository of yours (client or private
     # work) is refused unless this is true.
     "hand_added_projects": False,
@@ -66,6 +81,8 @@ DEFAULT_RULES = {
 }
 # Facts GitHub owns; a refresh replaces these and keeps everything else.
 GITHUB_FIELDS = ("description", "language", "topics", "stars", "pushed_at", "homepage", "fork")
+MAX_POINT = 240
+MAX_POINTS = 8
 
 
 # --------------------------------------------------------------------------- validation
@@ -101,6 +118,19 @@ def _url(value, where: str, errors: list) -> str:
     return text
 
 
+def _readme(value, where: str, errors: list) -> dict:
+    if value is None:
+        return {"summary": "", "points": [], "team": False}
+    if not isinstance(value, dict):
+        errors.append(f"{where} must be an object")
+        value = {}
+    points = _texts(value.get("points"), f"{where} points", errors, MAX_POINT)
+    if len(points) > MAX_POINTS:
+        errors.append(f"{where} points: {MAX_POINTS} at most")
+    return {"summary": _text(value.get("summary"), f"{where} summary", errors),
+            "points": points[:MAX_POINTS], "team": value.get("team") is True}
+
+
 def validate(doc) -> tuple[dict, list]:
     """The persona with defaults filled in, and a list of problems (empty when it is fine)."""
     errors: list = []
@@ -114,10 +144,17 @@ def validate(doc) -> tuple[dict, list]:
     rules.update(given)
     if rules["github_user"] and not GITHUB_NAME.match(str(rules["github_user"])):
         errors.append("rules.github_user is not a GitHub user name")
-    for key in ("projects_per_cv", "page_limit"):
+    for key in ("projects_per_cv", "min_bullets", "max_bullets", "page_limit"):
         value = rules[key]
         if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 6:
             errors.append(f"rules.{key} must be a whole number from 1 to 6")
+            rules[key] = DEFAULT_RULES[key]
+    if rules["min_bullets"] > rules["max_bullets"]:
+        errors.append("rules.min_bullets can't be more than rules.max_bullets")
+    fill = rules["line_fill"]
+    if isinstance(fill, bool) or not isinstance(fill, (int, float)) or not 0.5 <= fill <= 1:
+        errors.append("rules.line_fill must be a share of a line from 0.5 to 1")
+        rules["line_fill"] = DEFAULT_RULES["line_fill"]
     if not isinstance(rules["hand_added_projects"], bool):
         errors.append("rules.hand_added_projects must be true or false")
 
@@ -200,6 +237,7 @@ def validate(doc) -> tuple[dict, list]:
                  "homepage": _text(project.get("homepage"), f"{where} homepage", errors, 300),
                  "stars": project.get("stars") if isinstance(project.get("stars"), int) else 0,
                  "pushed_at": _text(project.get("pushed_at"), f"{where} pushed_at", errors, 40),
+                 "readme": _readme(project.get("readme"), f"{where} readme", errors),
                  "fork": bool(project.get("fork", False)),
                  "hide": bool(project.get("hide", False))}
         if entry["source"] not in ("github", "hand_added"):
@@ -245,8 +283,9 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def _get_json(url: str, opener=None, timeout: float = 20):
-    headers = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28",
+def _get_json(url: str, opener=None, timeout: float = 20, accept: str = "application/vnd.github+json"):
+    """GitHub's JSON reply, or its text when `accept` asks for a raw file."""
+    headers = {"Accept": accept, "X-GitHub-Api-Version": "2022-11-28",
                "User-Agent": "ai-job-search-persona"}
     token = os.environ.get("GITHUB_TOKEN")
     if token:
@@ -266,6 +305,8 @@ def _get_json(url: str, opener=None, timeout: float = 20):
         raise ValueError(f"could not reach GitHub ({type(exc).__name__})") from None
     if len(raw) > MAX_BYTES:
         raise ValueError("GitHub's reply was too large")
+    if accept.endswith(".raw+json"):
+        return raw.decode("utf-8", errors="replace")
     try:
         return json.loads(raw.decode("utf-8"))
     except ValueError:
@@ -300,6 +341,140 @@ def repo_facts(user: str, batch) -> list[dict]:
     return found
 
 
+# README headings whose bullets are steps, reference or caveats, not what the project does.
+SKIP_HEADING = re.compile(
+    r"^\d|install|setup|set up|getting started|quick ?start|usage|how to (run|use)|run it|running|your first|"
+    r"prerequisite|requirement|dependenc|environment|configur|config|scripts?\b|commands?\b|structure|layout|"
+    r"director|folder|contribut|licen[cs]e|credit|acknowledg|contents|documentation|\bdocs?\b|faq|troubleshoot|"
+    r"endpoint|\bapi\b|reference|roadmap|todo|changelog|support|author|team|contact|links|more\b|deploy|test|"
+    r"example|screenshot|demo|keyboard|shortcut|bindings|platform|caveat|known issue|privacy|data model|diagram|"
+    r"good to know|notes?\b|stack\b|\bdata\b|develop|problem|where it is going|security|safety|presets|"
+    r"looks like|change a project|add a",
+    re.I)
+# Numbered lists are steps, except under a heading that says what the project does.
+DOES_HEADING = re.compile(r"what (it|this|the)( \w+)? (does|demonstrates)|features|overview|how it works", re.I)
+TEAM_HEADING = re.compile(r"^(team|authors?|contributors|group members|members)\b", re.I)
+# Lines about the repository itself, or a command, rather than what the project does.
+REPO_META = re.compile(r"gitignore|licen[cs]e|badge|git lfs|readme|pull request|\.env\b|pytest|\s--?\w|\w\.py\b",
+                       re.I)
+_LIST_ITEM = re.compile(r"^(\s*)(?:[-*+]|\d+[.)])\s+(.*)$")
+_EMOJI = re.compile("[\U0001F000-\U0001FAFF\u2600-\u27BF\u2B00-\u2BFF\uFE0F\u200D]")
+
+
+def _plain(markdown: str) -> str:
+    """One line of README markdown as plain text: no links, images, HTML, code marks or emoji."""
+    text = re.sub(r"<[^>]*>", " ", markdown)
+    text = re.sub(r"!\[[^\]]*\]\([^)]*\)", " ", text)
+    text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text)
+    text = re.sub(r"(\*\*|__|\*|`|~~)", "", text)
+    text = _EMOJI.sub(" ", text)
+    return " ".join(text.split()).strip(" -:")
+
+
+def _usable(line: str) -> bool:
+    words = line.split()
+    return (5 <= len(words) and 25 <= len(line) <= MAX_POINT and "http" not in line.lower()
+            and not re.search(r"[{}<>$|\\]|\.\w{2,4}\b/|\b(npm|pnpm|pip|bun|cd|git) ", line)
+            and not line.lower().startswith(("click ", "open ", "run ", "clone ", "see ", "copy "))
+            and not REPO_META.search(line))
+
+
+def _clip(line: str) -> str:
+    """A point cut to MAX_POINT at a sentence end, or "" when no whole sentence fits."""
+    if len(line) <= MAX_POINT:
+        return line
+    cut = max(line.rfind(". ", 0, MAX_POINT), line.rfind("; ", 0, MAX_POINT))
+    return line[: cut + 1].rstrip(";") if cut > 40 else ""
+
+
+def readme_facts(markdown: str) -> dict:
+    """What a README says a project is and does: its opening sentence, its feature bullets,
+    and whether it names a team. Steps, setup and reference sections are left out."""
+    summary, points, team = "", [], False
+    heading, in_code, item = "", False, None
+
+    def finish():
+        nonlocal item
+        if item is not None:
+            line = _clip(_plain(item))
+            if line and _usable(line) and line not in points and len(points) < MAX_POINTS:
+                points.append(line)
+        item = None
+
+    for raw in str(markdown or "").splitlines():
+        stripped = raw.strip()
+        if stripped.startswith(("```", "~~~")):
+            finish()
+            in_code = not in_code
+            continue
+        if in_code:
+            continue
+        if stripped.startswith("#"):
+            finish()
+            heading = _plain(stripped.lstrip("#"))
+            team = team or bool(TEAM_HEADING.match(heading))
+            continue
+        if re.match(r"^(\*\*)?(authors?|team|contributors)(\*\*)?\s*:", stripped, re.I) and "," in stripped:
+            team = True
+        match = _LIST_ITEM.match(raw)
+        numbered = bool(match) and raw.lstrip()[:1] not in "-*+"
+        if match and not SKIP_HEADING.search(heading) and (not numbered or DOES_HEADING.search(heading)):
+            finish()
+            item = match.group(2)
+            continue
+        if match:  # a list item under a skipped heading
+            finish()
+            continue
+        if item is not None and not stripped:
+            continue  # a blank line inside a list; an indented line after it still belongs to the item
+        if item is not None and raw[:1].isspace():
+            item += " " + stripped  # a bullet that wraps onto the next line
+            continue
+        finish()
+        if (not summary and stripped and not match and not stripped.startswith(("|", ">", "---", "<", "!["))
+                and not SKIP_HEADING.search(heading)):
+            line = _plain(stripped)
+            sentence = re.split(r"(?<=[.!?])\s+", line)[0]
+            if len(sentence.split()) >= 6 and "http" not in sentence.lower():
+                summary = sentence[:MAX_TEXT]
+    finish()
+    return {"summary": summary, "points": points, "team": team}
+
+
+def fetch_readme(user: str, repo: str, opener=None) -> str | None:
+    """A repository's README as markdown, or None when it has none."""
+    if not REPO_URL.match(f"https://github.com/{user}/{repo}") or set(repo) == {"."}:
+        raise ValueError(f"{repo!r} is not a repository name")
+    try:
+        raw = _get_json(f"{GITHUB_API}/repos/{user}/{repo}/readme", opener, accept="application/vnd.github.raw+json")
+    except ValueError as exc:
+        if "no such" in str(exc):
+            return None
+        raise
+    return raw if isinstance(raw, str) else None
+
+
+def add_readmes(user: str, repos: list[dict], read, shown_forks=frozenset()) -> dict:
+    """Give each repository its README facts, read with `read(name)`: every one but forks,
+    and the forks you unhid (their links in `shown_forks`, lower case).
+
+    `read` returns the markdown or None. Stops at the first error (a rate limit, say) and
+    leaves the rest without README facts, so a refresh keeps what they had. Returns counts.
+    """
+    counts = {"readmes": 0, "readmes_missing": 0, "readmes_skipped": 0}
+    wanted = [r for r in repos if not r["fork"] or r["url"].lower().rstrip("/") in shown_forks]
+    for index, repo in enumerate(wanted):
+        try:
+            markdown = read(repo["name"])
+        except ValueError as exc:
+            counts["readmes_skipped"] = len(wanted) - index
+            counts["readme_error"] = str(exc)
+            break
+        repo["readme"] = readme_facts(markdown) if markdown else {"summary": "", "points": [], "team": False}
+        counts["readmes" if markdown else "readmes_missing"] += 1
+    return counts
+
+
 def public_repos(user: str, opener=None, max_pages: int = 5) -> list[dict]:
     """The user's own public repositories as project facts, read from api.github.com."""
     if not GITHUB_NAME.match(user or ""):
@@ -328,15 +503,18 @@ def merge_github(doc: dict, repos: list[dict]) -> dict:
         mine = by_url.get(url)
         if mine is None:
             # A fork is mostly someone else's code until you say it's yours to show.
-            projects.append({**repo, "highlights": [], "hide": repo["fork"]})
+            # Your profile repository (named after you) is a page about you, not a project.
+            profile = repo["name"].lower() == str((doc.get("rules") or {}).get("github_user") or "").lower()
+            projects.append({**repo, "highlights": [], "hide": repo["fork"] or profile})
             counts["added"] += 1
             continue
-        before = {f: mine.get(f) for f in GITHUB_FIELDS}
-        for field in GITHUB_FIELDS:
+        fields = GITHUB_FIELDS + (("readme",) if "readme" in repo else ())  # an unread README keeps its facts
+        before = {f: mine.get(f) for f in fields}
+        for field in fields:
             mine[field] = repo[field]
         mine.setdefault("name", repo["name"])
         mine["source"] = "github"
-        if before != {f: mine.get(f) for f in GITHUB_FIELDS}:
+        if before != {f: mine.get(f) for f in fields}:
             counts["updated"] += 1
     for url, mine in by_url.items():
         if mine.get("source", "github") == "github" and url not in fresh and not mine.get("hide"):
@@ -377,6 +555,10 @@ def main(argv=None, opener=None) -> int:
     gh.add_argument("--user", required=True)
     gh.add_argument("--repos-json", type=Path, default=None,
                     help="read the repository list from this file instead of api.github.com")
+    readmes = gh.add_mutually_exclusive_group()
+    readmes.add_argument("--readmes", type=Path, default=None,
+                         help="read each README from DIR/<repository name>.md instead of api.github.com")
+    readmes.add_argument("--no-readmes", action="store_true", help="leave the README facts as they are")
     gh.add_argument("--write", action="store_true", help="save the result (default: report only)")
     gh.add_argument("--persona", type=Path, default=None)
     args = parser.parse_args(argv)
@@ -407,7 +589,22 @@ def main(argv=None, opener=None) -> int:
             repos = repo_facts(args.user, listing.get("items") if isinstance(listing, dict) else listing)
         else:
             repos = public_repos(args.user, opener)
-        counts = merge_github(doc, repos)
+        shown_forks = {str(p.get("url", "")).lower().rstrip("/") for p in doc.get("projects") or []
+                       if isinstance(p, dict) and p.get("fork") and not p.get("hide")}
+        if args.readmes:
+            folder = args.readmes.resolve()
+
+            def read(name: str):
+                path = (folder / f"{name}.md").resolve()
+                if path.parent != folder:  # a repository name never leaves the folder
+                    raise ValueError(f"{name!r} is not a repository name")
+                return path.read_text(encoding="utf-8", errors="replace")[:MAX_BYTES] if path.is_file() else None
+            found = add_readmes(args.user, repos, read, shown_forks)
+        elif args.no_readmes:
+            found = {}
+        else:
+            found = add_readmes(args.user, repos, lambda name: fetch_readme(args.user, name, opener), shown_forks)
+        counts = {**merge_github(doc, repos), **found}
         _, errors = validate(doc)
         if errors:
             raise ValueError("after the merge: " + "; ".join(errors))

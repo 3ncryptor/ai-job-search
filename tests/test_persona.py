@@ -40,10 +40,17 @@ class FakeResponse(io.BytesIO):
         self.close()
 
 
-def opener_for(pages, calls=None):
+def opener_for(pages, calls=None, readmes=None):
+    """Serves pages of the repository listing, and README files from `readmes` (name -> markdown);
+    a README not there answers 404, as GitHub does for a repository without one."""
     def open_(request, timeout):
         if calls is not None:
             calls.append(request)
+        if request.full_url.endswith("/readme"):
+            name = request.full_url.rsplit("/", 2)[1]
+            if name not in (readmes or {}):
+                raise urllib.error.HTTPError(request.full_url, 404, "x", {}, None)
+            return FakeResponse(readmes[name].encode())
         page = int(request.full_url.rsplit("page=", 1)[1])
         return FakeResponse(json.dumps(pages[page - 1] if page <= len(pages) else []).encode())
     return open_
@@ -87,6 +94,9 @@ class ValidateTests(unittest.TestCase):
                 ({**PERSONA, "name": ""}, "name is required"),
                 ({**PERSONA, "summary": "x" * 901}, "summary is 901 characters"),
                 ({**PERSONA, "rules": {"github_user": "asha", "projects_per_cv": 9}}, "projects_per_cv"),
+                ({**PERSONA, "rules": {"github_user": "asha", "min_bullets": 4, "max_bullets": 3}}, "min_bullets"),
+                ({**PERSONA, "rules": {"github_user": "asha", "line_fill": 1.5}}, "line_fill"),
+                ({**PERSONA, "projects": [{**PERSONA["projects"][0], "readme": {"points": "x"}}]}, "readme points"),
                 ({**PERSONA, "rules": {"github_user": "asha", "nope": 1}}, "rules may set only"),
                 ({**PERSONA, "contact": {"links": [{"label": "x", "url": "http://a.example"}]}}, "https://"),
                 ({**PERSONA, "summary": "two\nlines"}, "one line")):
@@ -97,6 +107,103 @@ class ValidateTests(unittest.TestCase):
     def test_load_names_a_missing_file(self):
         with self.assertRaisesRegex(ValueError, "persona.py init"):
             persona.load(Path(tempfile.gettempdir()) / "no-such-persona.json")
+
+
+README = """# voicebot
+
+![build](https://img.shields.io/badge/build-passing-green)
+
+A **voice agent** that books [appointments](https://example.com) over the phone.
+
+## Features
+
+- **Listens.** Streams the caller's speech to an LLM and speaks
+  the answer back in under a second.
+
+- Books the slot through the clinic's REST API, then confirms it by text.
+- Short.
+
+## Install
+
+- Run the installer and copy your API key into the settings file.
+
+## Usage
+
+1. Open the dashboard and press Start.
+
+## What it does
+
+1. Hands the call to a person when it isn't sure what was asked.
+
+```
+- not a bullet, this is code
+```
+
+## Team
+
+Asha Rao, Ravi Kumar
+"""
+
+
+class ReadmeTests(unittest.TestCase):
+    def test_the_summary_and_feature_bullets_are_kept_and_steps_left_out(self):
+        facts = persona.readme_facts(README)
+        self.assertEqual(facts["summary"], "A voice agent that books appointments over the phone.")
+        self.assertEqual(facts["points"], [
+            "Listens. Streams the caller's speech to an LLM and speaks the answer back in under a second.",
+            "Books the slot through the clinic's REST API, then confirms it by text.",
+            "Hands the call to a person when it isn't sure what was asked."])
+        self.assertTrue(facts["team"])
+
+    def test_an_empty_or_odd_readme_gives_nothing(self):
+        for text in ("", None, "# Title\n", "```\n- a\n```"):
+            with self.subTest(text=text):
+                self.assertEqual(persona.readme_facts(text), {"summary": "", "points": [], "team": False})
+
+    def test_html_and_links_never_reach_a_point(self):
+        facts = persona.readme_facts("## Features\n\n- <img src=x onerror=y> Built a [site](https://e.com) "
+                                     "in React with server rendering.\n")
+        self.assertEqual(facts["points"], ["Built a site in React with server rendering."])
+
+    def test_readmes_come_through_the_api_and_a_missing_one_is_empty(self):
+        repos = persona.repo_facts("asha", [repo("voicebot"), repo("bare"), repo("theirs", fork=True)])
+        calls = []
+        counts = persona.add_readmes("asha", repos, lambda name: persona.fetch_readme(
+            "asha", name, opener_for([], calls, {"voicebot": README})))
+        self.assertEqual(counts, {"readmes": 1, "readmes_missing": 1, "readmes_skipped": 0})
+        self.assertEqual(len(repos[0]["readme"]["points"]), 3)
+        self.assertEqual(repos[1]["readme"]["points"], [])
+        self.assertNotIn("readme", repos[2])  # a fork you haven't unhidden isn't read
+        self.assertEqual(calls[0].headers["Accept"], "application/vnd.github.raw+json")
+
+    def test_a_rate_limit_stops_reading_and_keeps_what_you_had(self):
+        doc = json.loads(json.dumps(PERSONA))
+        doc["projects"][0]["readme"] = {"summary": "Kept.", "points": [], "team": False}
+
+        def limited(name):
+            raise ValueError("GitHub's rate limit was reached")
+        repos = persona.repo_facts("asha", [repo("ragkit"), repo("other")])
+        counts = persona.add_readmes("asha", repos, limited)
+        self.assertEqual(counts["readmes_skipped"], 2)
+        persona.merge_github(doc, repos)
+        self.assertEqual(doc["projects"][0]["readme"]["summary"], "Kept.")
+
+    def test_the_cli_reads_readmes_from_a_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path, listing, folder = Path(tmp) / "persona.json", Path(tmp) / "repos.json", Path(tmp) / "readmes"
+            folder.mkdir()
+            (folder / "voicebot.md").write_text(README, encoding="utf-8")
+            path.write_text(json.dumps(PERSONA), encoding="utf-8")
+            listing.write_text(json.dumps([repo("ragkit"), repo("voicebot"), repo("asha")]), encoding="utf-8")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = persona.main(["github", "--user", "asha", "--persona", str(path), "--repos-json",
+                                     str(listing), "--readmes", str(folder), "--write"], opener=opener_for([]))
+            self.assertEqual(code, 0)
+            self.assertEqual(json.loads(out.getvalue())["readmes"], 1)
+            projects = {p["name"]: p for p in json.loads(path.read_text(encoding="utf-8"))["projects"]}
+            self.assertTrue(projects["voicebot"]["readme"]["team"])
+            self.assertTrue(projects["asha"]["hide"])  # your profile repository isn't a project
 
 
 class GitHubTests(unittest.TestCase):
@@ -125,7 +232,7 @@ class GitHubTests(unittest.TestCase):
                 out = io.StringIO()
                 with contextlib.redirect_stdout(out):
                     code = persona.main(["github", "--user", "asha", "--persona", str(path),
-                                         "--repos-json", str(listing)], opener=opener_for([]))
+                                         "--repos-json", str(listing), "--no-readmes"], opener=opener_for([]))
                 self.assertEqual(code, 0)
                 self.assertEqual(json.loads(out.getvalue())["added"], 1)
 

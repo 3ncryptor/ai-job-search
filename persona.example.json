@@ -24,6 +24,9 @@
   "rules": {
     "github_user": "",
     "projects_per_cv": 3,
+    "min_bullets": 3,
+    "max_bullets": 4,
+    "line_fill": 0.85,
     "hand_added_projects": false,
     "page_limit": 1
   }
