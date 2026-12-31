@@ -608,18 +608,31 @@ function buildCv(l, claude) {
   });
 }
 
-function applyLead(l, confirmed) {
+function applyLead(l, confirmed, tab) {
+  // Open the tab during the tap itself: a browser (Safari above all) blocks one opened after
+  // an await. It stays blank until the application is recorded, and closes if it isn't.
+  if (ui.busy && !tab) return null;
+  const win = tab || window.open("", "_blank");
+  if (win && !tab) win.opener = null;
   return guarded("Recording the application…", async () => {
-    const r = await api("/api/apply", { key: l.key, confirm_review: confirmed });
-    if (r.needs_confirmation) {
-      ui.busy = false;
-      if (window.confirm(`Apply anyway? ${cap(r.why)}.`)) await applyLead(l, true);
-      return;
+    let done = false;
+    try {
+      const r = await api("/api/apply", { key: l.key, confirm_review: confirmed });
+      if (r.needs_confirmation) {
+        ui.busy = false;
+        if (window.confirm(`Apply anyway? ${cap(r.why)}.`)) {
+          done = true;  // the second tap owns the tab now
+          await applyLead(l, true, win);
+        }
+        return;
+      }
+      const href = safeUrl(r.apply_url);
+      if (href && win) { win.location.href = href; done = true; } else if (href) window.open(href, "_blank", "noopener,noreferrer");
+      await load();
+      toast(`Recorded as drafted. Submit it on the posting, then press "I've submitted it".`);
+    } finally {
+      if (win && !done) win.close();
     }
-    const href = safeUrl(r.apply_url);
-    if (href) window.open(href, "_blank", "noopener,noreferrer");
-    await load();
-    toast(`Recorded as drafted. Submit it on the posting, then press "I've submitted it".`);
   });
 }
 

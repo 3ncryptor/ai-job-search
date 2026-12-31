@@ -101,7 +101,7 @@ DRAFT_PATTERNS = (
     ("cover_letter", re.compile(r"^cover_letters/[cC]over_(?!example\.)[\w.\-]+\.(pdf|tex|typ|md|txt)$")),
     ("email", re.compile(r"^drafts/emails/[\w.\-]+\.(md|txt|eml)$")),
     # One-page CVs from tools/persona_cv.py, one folder per lead.
-    ("persona_cv", re.compile(r"^cv/persona/[a-z0-9_]+/cv\.(pdf|html)$")),
+    ("persona_cv", re.compile(r"^cv/persona/\w+/cv\.(pdf|html)$")),  # folder_name keeps any letter
 )
 CONTENT_TYPES = {".pdf": "application/pdf", ".tex": "text/plain; charset=utf-8", ".typ": "text/plain; charset=utf-8",
                  ".md": "text/plain; charset=utf-8", ".txt": "text/plain; charset=utf-8",
@@ -153,6 +153,7 @@ class Workspace:
         self.outreach = self.root / "job_scraper" / "outreach.json"
         self.alerts = self.root / "job_scraper" / "alerts.json"
         self.lock = threading.Lock()
+        self.cv_lock = threading.Lock()  # one CV build at a time, without holding up the other writes
         self.source = source
         self._make_store = make_store or self._notion_store
         self._notion = (None, None, None)  # (read at, jobs by key, error)
@@ -266,13 +267,18 @@ class Workspace:
             cv = json.loads(record.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return None
+        if not isinstance(cv, dict):
+            return None
         rel = folder.relative_to(self.root).as_posix()
         files = {ext: f"{rel}/cv.{ext}" for ext in ("pdf", "html") if (folder / f"cv.{ext}").is_file()}
         match = cv.get("match") if isinstance(cv.get("match"), dict) else {}
         tailoring = cv.get("tailoring") if isinstance(cv.get("tailoring"), dict) else {}
+        def names(value) -> list:
+            return [str(v) for v in value] if isinstance(value, list) else []
+        projects = cv.get("projects") if isinstance(cv.get("projects"), list) else []
         return {"files": files, "archetype": cv.get("archetype"), "built": cv.get("built"),
-                "projects": [p.get("name") for p in cv.get("projects") or [] if isinstance(p, dict)],
-                "covered": match.get("covered") or [], "missing": match.get("missing") or [],
+                "projects": [str(p.get("name")) for p in projects if isinstance(p, dict)],
+                "covered": names(match.get("covered")), "missing": names(match.get("missing")),
                 "tailored_by": tailoring.get("by"), "rejected": len(tailoring.get("rejected") or [])}
 
     def applications(self) -> list[dict]:
@@ -440,10 +446,10 @@ class Workspace:
     def outreach_view(self, settings: dict, leads: list) -> dict:
         try:
             view = outreach.view(self.outreach, settings.get("outreach"))
-        except ValueError as exc:
-            return {"items": [], "due": {}, "error": str(exc)}
-        deadlines = {lead["key"]: lead.get("deadline") for lead in leads if lead.get("deadline")}
-        view["due"] = outreach.due(self.outreach, settings.get("outreach"), deadlines=deadlines)
+            deadlines = {lead["key"]: lead.get("deadline") for lead in leads if lead.get("deadline")}
+            view["due"] = outreach.due(self.outreach, settings.get("outreach"), deadlines=deadlines)
+        except (ValueError, TypeError, AttributeError) as exc:  # a hand-edited outreach.json costs this view only
+            return {"items": [], "due": {}, "error": f"{self.outreach.name} can't be read: {str(exc)[:300]}"}
         return view
 
     def alerts_view(self) -> list:
@@ -502,9 +508,15 @@ class Workspace:
             if not settings["tailoring"]["enabled"]:
                 raise ValueError("turn on Claude tailoring on the Search page first")
             ask = functools.partial(pipeline.ask_claude, step="tailoring")
-        with self.lock:
+        # A build only reads seen_jobs.json and writes its own folder, so the Claude call (up to
+        # tailoring.timeout_seconds) never holds the lock that every other write waits on.
+        if not self.cv_lock.acquire(blocking=False):
+            raise Busy("a CV is being built; try again when it's done")
+        try:
             report = persona_cv.build(key, state=self.state, persona_path=self.persona, base=self.cv_base,
                                       ask_model=ask, settings=settings)
+        finally:
+            self.cv_lock.release()
         entry = self._load_seen()[1].get(key) or {}
         return {"cv": self._cv_info(entry), "pages": report["pages"], "over_page_limit": report["over_page_limit"],
                 "tailoring": report["tailoring"]}
