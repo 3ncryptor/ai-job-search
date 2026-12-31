@@ -295,7 +295,7 @@ def main(argv=None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("list", help="every message and what is due")
     add_cmd = sub.add_parser("add", help="add one draft from a JSON file")
-    add_cmd.add_argument("--json", type=Path, required=True)
+    add_cmd.add_argument("--json", type=Path, required=True, metavar="FILE", help="a JSON file holding the draft")
     for name in ("sent", "replied", "close"):
         cmd = sub.add_parser(name, help=f"mark a message {name if name != 'close' else 'closed'}")
         cmd.add_argument("id")
