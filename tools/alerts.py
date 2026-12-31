@@ -35,7 +35,8 @@ ROOT = Path(__file__).resolve().parent.parent
 STORE = ROOT / "job_scraper" / "alerts.json"
 DEFAULTS = {"enabled": False, "min_score": 75, "ntfy_url": ""}
 MAX_PER_MESSAGE = 5
-MAX_KEPT = 300
+MAX_KEPT = 2000  # keys kept so a job is never alerted twice; old ones roll off
+RETRY_DAYS = 7  # how long an alert ntfy couldn't take is tried again
 TOPIC_URL = re.compile(r"^https://[a-z0-9.-]+(?::\d{1,5})?/[A-Za-z0-9_-]{6,64}$")
 
 
@@ -118,24 +119,36 @@ def send(url: str, items: list, opener=None, timeout: float = 15) -> None:
 
 
 def run(seen: dict, settings: dict, path: Path = STORE, today: date | None = None, opener=None) -> dict:
-    """Alert the new strong matches and record them. Returns {"alerted": n, "sent": bool, "error"?}."""
+    """Alert the new strong matches and record them. Returns {"alerted": n, "sent": bool, "resent"?, "error"?}."""
     cfg = validate_settings(settings)
     if not cfg["enabled"]:
         return {"alerted": 0, "sent": False}
     doc = load(path)
+    today = today or date.today()
     already = {a.get("key") for a in doc["alerted"] if isinstance(a, dict)}
     items = pick(seen, cfg, already)
-    if not items:
+    # Alerts ntfy couldn't take on an earlier run, from the last week, go out with this run's.
+    since = date.fromordinal(today.toordinal() - RETRY_DAYS).isoformat()
+    waiting = [a for a in doc["alerted"] if isinstance(a, dict) and a.get("pushed") is False
+               and str(a.get("date") or "") >= since] if cfg["ntfy_url"] else []
+    if not items and not waiting:
         return {"alerted": 0, "sent": False}
     result = {"alerted": len(items), "sent": False}
+    pushed = None  # not tried: no ntfy topic set
     if cfg["ntfy_url"]:
         try:
-            send(cfg["ntfy_url"], items, opener)
-            result["sent"] = True
+            send(cfg["ntfy_url"], items + waiting, opener)
+            result["sent"], pushed = True, True
+            if waiting:
+                result["resent"] = len(waiting)
         except ValueError as exc:
-            result["error"] = str(exc)  # still recorded below, so the dashboard shows them
-    stamp = (today or date.today()).isoformat()
-    doc["alerted"] = (doc["alerted"] + [{**a, "date": stamp} for a in items])[-MAX_KEPT:]
+            result["error"] = str(exc)  # still recorded below, so the dashboard shows them, and tried again
+            pushed = False
+    if pushed:
+        for a in waiting:
+            a["pushed"] = True
+    new = [{**a, "date": today.isoformat(), **({} if pushed is None else {"pushed": pushed})} for a in items]
+    doc["alerted"] = (doc["alerted"] + new)[-MAX_KEPT:]
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=".alerts.", suffix=".tmp")
     try:

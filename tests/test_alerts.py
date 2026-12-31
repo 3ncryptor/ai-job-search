@@ -87,6 +87,17 @@ class AlertTests(unittest.TestCase):
         self.assertIn("could not reach ntfy.sh", result["error"])
         self.assertEqual(len(json.loads(self.path.read_text(encoding="utf-8"))["alerted"]), 2)
 
+    def test_an_alert_ntfy_could_not_take_goes_out_with_the_next_run(self):
+        def down(request, timeout):
+            raise urllib.error.URLError("no route")
+        alerts.run(SEEN, ON, self.path, opener=down, today=date(2026, 12, 1))
+        result = alerts.run(SEEN, ON, self.path, opener=self.opener, today=date(2026, 12, 2))
+        self.assertEqual((result["alerted"], result["sent"], result["resent"]), (0, True, 2))
+        self.assertEqual(len(self.sent), 1)
+        self.assertTrue(all(a["pushed"] for a in json.loads(self.path.read_text(encoding="utf-8"))["alerted"]))
+        # Sent now, so a third run has nothing to send.
+        self.assertEqual(alerts.run(SEEN, ON, self.path, opener=self.opener, today=date(2026, 12, 3))["sent"], False)
+
     def test_settings_are_checked(self):
         for bad in ({"ntfy_url": "http://ntfy.sh/topic123"}, {"ntfy_url": "https://ntfy.sh/a"},
                     {"ntfy_url": "https://ntfy.sh/x/../y"}, {"min_score": 101}, {"enabled": "yes"}, {"x": 1}):
