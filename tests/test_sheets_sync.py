@@ -86,6 +86,9 @@ class SheetsTests(unittest.TestCase):
         self.assertIn("valueInputOption=RAW", calls[1][1])  # values, never formulas
         self.assertEqual(calls[1][2], "Bearer tok")
         self.assertEqual(calls[1][3]["values"][0], sheets_sync.LEAD_COLUMNS)
+        # RAW never runs a formula, so the CSV's guard quote is left off what the sheet shows.
+        title = calls[1][3]["values"][1][sheets_sync.LEAD_COLUMNS.index("title")]
+        self.assertTrue(title.startswith("="), title)
 
     def test_push_refuses_bad_input_and_explains_errors(self):
         with self.assertRaisesRegex(ValueError, "spreadsheet id"):

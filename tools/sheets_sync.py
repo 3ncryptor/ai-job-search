@@ -64,6 +64,10 @@ def safe(value) -> str:
     return "'" + text if text[:1] in ("=", "+", "-", "@") else text
 
 
+def _unguard(cell: str) -> str:
+    return cell[1:] if cell[:1] == "'" and cell[1:2] in ("=", "+", "-", "@") else cell
+
+
 def _pay(pay) -> str:
     if not isinstance(pay, dict):
         return ""
@@ -136,6 +140,8 @@ def push(sheet_id: str, data: dict, token: str, opener=None, timeout: float = 30
     opener = opener or urllib.request.build_opener(_NoRedirect).open
     counts = {}
     for tab, rows in data.items():
+        # RAW input stores each value as typed, never as a formula, so the CSV's guard quote would show.
+        rows = [[_unguard(cell) for cell in row] for row in rows]
         for path, method, body in ((f"/{sheet_id}/values/{quote(tab)}:clear", "POST", {}),
                                    (f"/{sheet_id}/values/{quote(tab)}!A1?valueInputOption=RAW", "PUT",
                                     {"range": f"{tab}!A1", "majorDimension": "ROWS", "values": rows})):
