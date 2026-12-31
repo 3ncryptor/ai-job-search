@@ -49,8 +49,14 @@ PORTALS = {"himalayas-search", "linkedin-search"}
 
 
 def _cell(value) -> str:
-    """A tracker cell: one line, no comma, so the row is never quoted."""
-    return " ".join(str(value if value is not None else "").replace(",", " ").split())
+    """A tracker cell: one line, no comma and no double quote, so the row is never quoted."""
+    return " ".join(str(value if value is not None else "").replace(",", " ").replace('"', "'").split())
+
+
+def _link(value) -> str:
+    """A link or path for a tracker cell: what would make csv quote it is percent-encoded, so it still works."""
+    text = "".join(str(value if value is not None else "").split())
+    return text.replace("%", "%25").replace(",", "%2C").replace('"', "%22") if '"' in text or "," in text else text
 
 
 def read_tracker(path: Path) -> tuple[list, list]:
@@ -134,10 +140,10 @@ def prepare(key: str, *, state: Path = STATE, tracker: Path = TRACKER, cv_base: 
     company, role = _cell(entry.get("company")), _cell(entry.get("title"))
     facts = entry.get("filter_facts") if isinstance(entry.get("filter_facts"), dict) else {}
     fit = entry.get("rank_score") if isinstance(entry.get("rank_score"), (int, float)) else entry.get("fit_score")
-    values = {"cv_file": cv.resolve().relative_to(root.resolve()).as_posix() if cv.resolve().is_relative_to(
-        root.resolve()) else str(cv),
+    values = {"cv_file": _link(cv.resolve().relative_to(root.resolve()).as_posix() if cv.resolve().is_relative_to(
+        root.resolve()) else str(cv)),
         "fit_rating": "" if isinstance(fit, bool) or not isinstance(fit, (int, float)) else str(round(fit)),
-        "source": url, "deadline": _cell(entry.get("deadline"))}
+        "source": _link(url), "deadline": _cell(entry.get("deadline"))}
     index = _find(header, rows, company, role)
     if index is None:
         row = {f: "" for f in header}

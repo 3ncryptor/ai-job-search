@@ -60,6 +60,16 @@ class ApplyTests(unittest.TestCase):
         self.assertEqual((row["channel"], row["role_type"], row["deadline"]), ("online", "internship", "2027-01-20"))
         self.assertNotIn('"', self.tracker.read_text(encoding="utf-8"))
 
+    def test_quotes_and_commas_in_a_title_or_link_never_quote_the_row(self):
+        lead = {**LEAD, "title": 'Engineer "AI"', "url": "https://jobs.test/a?ids=1,2"}
+        self.save({"lead": lead})
+        self.build_cv(lead)
+        self.prepare()
+        self.assertNotIn('"', self.tracker.read_text(encoding="utf-8"))
+        [row] = self.rows()
+        self.assertEqual(row["role"], "Engineer 'AI'")
+        self.assertEqual(row["source"], "https://jobs.test/a?ids=1%2C2")
+
     def test_without_a_cv_nothing_is_recorded(self):
         with self.assertRaisesRegex(ValueError, "build the CV"):
             self.prepare()
