@@ -52,7 +52,7 @@ flowchart TB
     NO[("Notion database")]
     DB["5 · Dashboard<br/>dashboard.py on 127.0.0.1"]
     YOU["Laptop browser, or the<br/>app on your phone"]
-    UP["6 · Original commands<br/>/rank · /apply · /outcome"]
+    UP["6 · One-page CV · Apply · /coldmail<br/>and the original /rank · /apply · /outcome"]
 
     CF & PT & WS --> DT
     FS --> ST
@@ -71,7 +71,7 @@ One run, step by step:
 3. **Claude steps, if you want them.** Claude Code runs headless (`claude -p`) on your own plan, with no API key. It can read each new posting for its required skills and rank it with the same rubric as `/rank`. Each step is off until you switch it on, and each has a cap per run.
 4. **Storage.** Every lead lands in `job_scraper/seen_jobs.json` with its filter verdict, notes and scores. With a Notion token set, `notion_store.py` syncs the same rows to a Notion database, and a Shortlist or Skip you set in Notion comes back.
 5. **Review.** `dashboard.py` serves the dashboard on your own machine. You shortlist, skip, undo, add a lead you found yourself and change every setting there. It installs as an app on your phone over your own Tailscale network.
-6. **Apply.** A shortlisted lead goes first when you run the original `/rank`, and `/apply` drafts the tailored CV and cover letter from it. A run never applies, emails or submits anything.
+6. **Apply.** On a lead, `persona_cv.py` builds a one-page CV from your persona (your facts and public GitHub projects), with any Claude rewording checked line by line against them. **Apply** records the lead in your tracker and opens the posting for you to submit; `/coldmail` drafts an email to a founder, with one follow-up a week later, for you to send. A shortlisted lead also goes first when you run the original `/rank`, and `/apply` still drafts a full CV and cover letter. Nothing ever applies, emails or submits for you.
 
 `pipeline.py schedule` prints a cron line or a macOS launchd file, so steps 1 to 4 run every few hours while your laptop is on.
 
@@ -86,7 +86,7 @@ I was looking for remote internships open worldwide, or on-site and hybrid roles
 
 ## The product
 
-A personal job search assistant that runs on your laptop. It finds postings on a schedule, sets aside the ones that break your rules, scores the rest against your skills and keeps them in one list. You open that list on your laptop or phone, sort it by pay or by fit, and shortlist the few worth applying to. From there, the original framework's commands write the application with you.
+A personal job search assistant that runs on your laptop. It finds postings on a schedule, sets aside the ones that break your rules, scores the rest against your skills and keeps them in one list. You open that list on your laptop or phone, sort it by pay or by fit, and shortlist the few worth applying to. For each one it builds a one-page CV from your own facts and public GitHub projects, and Apply records it in your tracker and opens the posting for you to submit. Cold emails and their follow-ups are drafted for you to send from your own mail. The original framework's commands still write a full application with you.
 
 It is built for one person searching for themselves, not for recruiters or bulk applying. It stays a fork, so improvements to the original framework keep merging in.
 
@@ -266,6 +266,9 @@ To check the code itself, run the test suite with `python3 -m unittest discover 
 | [FIT_SCORE.md](FIT_SCORE.md) | How the skills match is scored |
 | [COMPANY_FEEDS.md](COMPANY_FEEDS.md) | Reading company job boards |
 | [NOTION_STORE.md](NOTION_STORE.md) | Notion as the store |
+| [PERSONA_CV.md](PERSONA_CV.md) | Your persona, one-page CVs per job, and one-tap Apply |
+| [OUTREACH.md](OUTREACH.md) | Cold emails, follow-ups and referral asks, drafts you send yourself |
+| [SHEETS.md](SHEETS.md) | An optional one-way copy to Google Sheets |
 
 ## Credits
 

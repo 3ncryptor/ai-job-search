@@ -10,9 +10,9 @@ job_scraper/outreach.json (gitignored) holds one item per message:
               the job's deadline is close and nobody has referred you yet, the
               item says so, so you can apply without waiting.
 
-Nothing here sends anything. The dashboard's Open in mail button opens your
-own mail app with the draft filled in, and you press Send there; then Mark sent
-records it. A cold email you marked sent gets one follow-up draft once
+Nothing here sends anything. You copy a draft into your own mail app (the
+dashboard's Copy draft button, or the mailto link `list` prints) and press Send
+there; then Mark sent records it. A cold email you marked sent gets one follow-up draft once
 `outreach.follow_up_after_days` have passed (pipeline_settings.json; one
 follow-up for every cold email, at most `max_follow_ups`), and none once you
 mark a reply. `daily_cap` stops Mark sent after that many first emails in a day.

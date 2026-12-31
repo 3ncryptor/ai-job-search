@@ -79,3 +79,16 @@ that fails is never written.
 The build reports the PDF's page count, and says when it is over
 `rules.page_limit`. The Typst template reads the CV from `cv.json`, so nothing
 in a posting or your persona is ever read as Typst code.
+
+## Apply
+
+Once you've read the CV, **Apply** on the lead in the dashboard (or
+`python3 tools/applications.py prepare --job <key>`) records the lead in
+`job_search_tracker.csv` as `drafted`, the same row `/apply` writes, with the
+CV, the fit score and the posting's link, then opens the posting. **You submit
+it there yourself**; nothing is sent from here. Then **I've submitted it**
+(`applications.py applied --job <key>`) moves the row to `applied` with
+today's date, as `/outcome` does.
+
+A lead your filters failed is refused, a lead they held for review asks you to
+confirm, and a lead with no CV built yet is refused.

@@ -81,3 +81,18 @@ the table doesn't know, or a new alias, is only found in postings stored after y
 because the stored entry keeps the skills found, not the posting. One you remove is dropped
 from stored entries. A broken `fit_profile.json` never costs a scrape its jobs: `store` warns
 and saves them without fit scores.
+
+## Reply odds
+
+The score is a skills match, not a prediction. Once you've logged how your
+applications went (`/outcome`, `/gmail-sync`, or **I've submitted it** and a
+later status), `python3 tools/reply_odds.py` turns your own history into one:
+for each fit band, the share of submitted applications that got an interview
+or further. Rejections, no response, and applied rows quiet for 30 days count
+as no reply; drafted, withdrawn and recent rows are left out.
+
+A band's estimate is pulled toward your overall rate until it has data of its
+own, so one application never shows 0% or 100%, and below five applications
+in all it says there isn't enough yet. The dashboard shows it on each lead as
+**Reply odds**.
+

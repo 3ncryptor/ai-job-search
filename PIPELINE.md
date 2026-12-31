@@ -62,6 +62,13 @@ differs from the defaults.
 | `ranking.command` | How Claude Code is started for a ranking; the same rules as `reading.command` | `["claude", "-p", "--output-format", "text", "--max-turns", "1"]` |
 | `notion.enabled` | Push new and changed postings to your Notion database after each run ([NOTION_STORE.md](NOTION_STORE.md)) | `false` |
 | `notion.include_failed` | Push postings your filters failed too | `false` |
+| `tailoring.enabled` | Let Claude Code reword a one-page CV when you build one ([PERSONA_CV.md](PERSONA_CV.md)). Scheduled runs never build CVs | `false` |
+| `tailoring.timeout_seconds` | How long one rewording may take | `180` |
+| `tailoring.command` | How Claude Code is started for it; the same rules as `reading.command` | `["claude", "-p", "--output-format", "text", "--max-turns", "1"]` |
+| `outreach.*` | When cold-email follow-ups are due and a daily cap ([OUTREACH.md](OUTREACH.md)) | `follow_up_after_days` 7, `max_follow_ups` 1, `daily_cap` 10, `referral_apply_anyway_days` 3 |
+| `alerts.enabled` | Alert you to strong new jobs after each run ([below](#alerts)) | `false` |
+| `alerts.min_score` | Fit score, or Claude rank when there is one, an alerted job needs | `75` |
+| `alerts.ntfy_url` | Your ntfy topic, such as `https://ntfy.sh/<a name only you know>`; empty lists alerts on the dashboard only | `""` |
 
 LinkedIn stays off because its terms forbid automated access. Turn it on only for
 low-volume personal use. `portals.linkedin-search.enabled` is the switch for scheduled
@@ -89,6 +96,8 @@ runs; `/scrape` keeps reading the `enabled` line in the portal's own `SKILL.md`.
 6. **Notion (optional).** With `notion.enabled`, the run brings back decisions you made in
    Notion, then pushes new and changed postings. A row Notion refuses, a Notion error or a
    missing token is noted in the report; the run's own results are already saved.
+7. **Alerts (optional).** With `alerts.enabled`, jobs that pass your filters and reach
+   `alerts.min_score`, and that you haven't skipped, are alerted once ([below](#alerts)).
 
 Each run writes `job_scraper/last_run.json`: the counts, which sources failed and why, what
 the web search found, and any readings or rankings that failed. A run holds an operating-system lock on `job_scraper/pipeline.lock`,
@@ -129,3 +138,17 @@ a run is stored exactly as `/rank` would store it (`status` `ranked`, `rank_scor
 `rank_verdict`, `rank_date`, strengths and gaps), so `/rank`, `/apply`, the dashboard's
 **Best match** order and the Notion store all read it the same way. `/rank` itself is
 unchanged and still ranks anything a run left out.
+
+## Alerts
+
+With `alerts.enabled`, each run lists the strong new jobs in `job_scraper/alerts.json`
+(gitignored): a job that passes your filters, has a fit score (or a Claude rank, when it was
+ranked) of at least `alerts.min_score`, and that you haven't skipped. Each job is alerted
+once. The dashboard shows this week's at the top of Leads.
+
+To get them on your phone, install the free [ntfy](https://ntfy.sh) app, subscribe to a
+topic name only you know, and set `alerts.ntfy_url` to `https://ntfy.sh/<that name>`. A run
+sends one message with up to five jobs: title, company, score and the posting's link.
+Nothing else about you or the job leaves the computer. A send that fails is noted in the
+run's report; those jobs still show on the dashboard and are not sent again.
+
