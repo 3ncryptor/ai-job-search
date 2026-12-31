@@ -17,7 +17,13 @@
   line(length: 100%, stroke: 0.6pt + accent)
 })
 #let row(left, right) = grid(columns: (1fr, auto), column-gutter: 8pt, left, right)
-#let bullets(items) = if items.len() > 0 { list(..items.map(i => [#i])) }
+// Each bullet records how much of its line it fills (1.0 is a full line; more wraps),
+// and the document records its page count, so persona_cv.py can check the layout
+// with `typst query` instead of guessing from character counts.
+#let fit(kind, i) = layout(size => {
+  [#metadata((kind: kind, text: i, fill: measure(i).width / size.width)) <bullet-fit>#i]
+})
+#let bullets(items, kind: "other") = if items.len() > 0 { list(..items.map(i => fit(kind, i))) }
 
 #align(center)[
   #block(below: 0.5em, text(size: 19pt, weight: "bold", cv.name))
@@ -41,18 +47,18 @@
     for e in cv.experience {
       row(strong(e.org), e.place)
       row(emph(e.title), e.dates)
-      bullets(e.highlights)
+      bullets(e.highlights, kind: "experience")
       v(0.2em)
     }
   } else if section == "projects" and cv.projects.len() > 0 {
-    heading-line("Projects")
+    heading-line("Personal projects")
     for p in cv.projects {
       // GitHub for a repository, Link for any other https page, nothing for anything else.
       let code = if p.url.starts-with("https://github.com/") { (link(p.url)[(GitHub)],) } else if p.url.starts-with("https://") { (link(p.url)[(Link)],) } else { () }
       let links = code + if p.demo.starts-with("https://") { (link(p.demo)[(Demo)],) } else { () }
       row([#strong(p.name) #links.join(" ")], p.dates)
       if p.description != "" { text(size: 9.2pt, style: "italic", p.description) }
-      bullets(p.highlights)
+      bullets(p.highlights, kind: "project")
       v(0.2em)
     }
   } else if section == "skills" and cv.skills.len() > 0 {
@@ -61,10 +67,11 @@
       [#strong(g.group + ":") #g.items.join(" | ") \ ]
     }
   } else if section == "activities" and cv.activities.len() > 0 {
-    heading-line("Activities")
+    heading-line("Extra-curricular activities")
     for a in cv.activities {
       row(strong(a.org), emph(a.title))
-      bullets(a.highlights)
+      bullets(a.highlights, kind: "activity")
     }
   }
 }
+#context [#metadata(counter(page).final().first()) <cv-pages>]

@@ -26,20 +26,24 @@ PERSONA = {
                {"group": "Languages", "items": ["Python", "TypeScript"]}],
     "projects": [
         {"name": "shopfront", "url": "https://github.com/asha/shopfront", "language": "TypeScript",
-         "description": "A storefront in Next.js and React.", "highlights": ["Built the cart in React."],
+         "description": "A storefront in Next.js and React.",
+         "highlights": ["Built the cart in React.", "Wrote the checkout pages in Next.js.",
+                        "Added product search to the storefront."],
          "pushed_at": "2026-11-01T00:00:00Z"},
         {"name": "ragkit", "url": "https://github.com/asha/ragkit", "language": "Python", "topics": ["llm", "rag"],
          "description": "Retrieval toolkit for LLM apps.",
          "highlights": ["Packaged it for PyPI.",
-                        "Raised answer accuracy from 76% to 95.8% with hybrid search in Python."],
+                        "Raised answer accuracy from 76% to 95.8% with hybrid search in Python.",
+                        "Wrote the evaluation suite for the retrieval step."],
          "pushed_at": "2026-12-01T00:00:00Z"},
         {"name": "dotfiles", "url": "https://github.com/asha/dotfiles", "description": "My shell setup.",
          "hide": True},
         {"name": "empty", "url": "https://github.com/asha/empty"},
         {"name": "cli", "url": "https://github.com/asha/cli", "language": "Go", "description": "A Go CLI.",
-         "highlights": ["Wrote it in Go."]},
+         "highlights": ["Wrote it in Go.", "Shipped release builds for Linux and macOS.", "Added shell completion."]},
         {"name": "infra", "url": "https://github.com/asha/infra", "description": "Docker and Terraform for my apps.",
-         "highlights": ["Deployed with Docker on AWS."]},
+         "highlights": ["Deployed with Docker on AWS.", "Wrote the Terraform for the network.",
+                        "Set up the CI that builds the images."]},
     ],
     "rules": {"github_user": "asha", "projects_per_cv": 3},
 }
@@ -95,6 +99,7 @@ class PlanTests(unittest.TestCase):
         ragkit = cv["projects"][0]
         self.assertEqual(ragkit["highlights"][0], PERSONA["projects"][1]["highlights"][1])
         self.assertEqual(sorted(ragkit["highlights"]), sorted(PERSONA["projects"][1]["highlights"]))
+        self.assertEqual({len(p["highlights"]) for p in cv["projects"]}, {3})
         self.assertEqual(pcv.verify(cv, persona()), [])
         # Your order stays when no line names the job's skills.
         self.assertEqual(cv["experience"][0]["highlights"], PERSONA["experience"][0]["highlights"])
@@ -106,19 +111,74 @@ class PlanTests(unittest.TestCase):
         self.assertIn("python", cv["match"]["covered"])
         self.assertIn("docker", cv["match"]["covered"])
 
-    def test_a_project_you_described_beats_a_blurb_with_one_more_required_skill(self):
+    def test_a_project_with_lines_beats_a_blurb_that_matches_the_same(self):
         data = json.loads(json.dumps(PERSONA))
         data["projects"] = [
-            {"name": "toy", "url": "https://github.com/asha/toy", "language": "JavaScript",
-             "description": "A joke browser extension.", "pushed_at": "2026-12-20T00:00:00Z"},
+            {"name": "toy", "url": "https://github.com/asha/toy", "language": "Python",
+             "description": "A joke in Python.", "pushed_at": "2026-12-20T00:00:00Z"},
             {"name": "api", "url": "https://github.com/asha/api", "language": "Python",
-             "description": "A backend service.", "highlights": ["Built the API in Python."],
-             "pushed_at": "2026-01-01T00:00:00Z"},
+             "description": "A backend service.", "pushed_at": "2026-01-01T00:00:00Z",
+             "highlights": ["Built the API in Python.", "Wrote its tests.", "Deployed it."]},
         ]
         data["rules"]["projects_per_cv"] = 1
         job = {"title": "Backend Intern", "company": "Initech",
-               "jd_skills": {"required": ["JavaScript"], "nice_to_have": []}}
+               "jd_skills": {"required": ["Python"], "nice_to_have": []}}
         self.assertEqual([x["name"] for x in pcv.plan(persona(data), job)["projects"]], ["api"])
+
+    def test_each_kind_of_role_gets_its_own_projects(self):
+        p = persona()
+        picks = {}
+        for name, job in (("ai", AI_JOB), ("web", WEB_JOB),
+                          ("devops", {"title": "DevOps Intern", "jd_skills": {"required": ["Docker", "Terraform"]}})):
+            picks[name] = [x["name"] for x in pcv.plan(p, job)["projects"]]
+        self.assertEqual(picks["ai"][0], "ragkit")
+        self.assertEqual(picks["web"][0], "shopfront")
+        self.assertEqual(picks["devops"][0], "infra")
+        self.assertEqual(len({tuple(v) for v in picks.values()}), 3)
+
+    def test_a_skill_another_pick_shows_counts_a_quarter(self):
+        data = json.loads(json.dumps(PERSONA))
+        lines = ["One line.", "Two line.", "Three line."]
+        data["projects"] = [
+            {"name": "a", "url": "https://github.com/asha/a", "description": "Python and React.", "highlights": lines},
+            {"name": "b", "url": "https://github.com/asha/b", "description": "Python and React.", "highlights": lines},
+            {"name": "c", "url": "https://github.com/asha/c", "description": "Docker.", "highlights": lines},
+        ]
+        data["rules"]["projects_per_cv"] = 2
+        job = {"title": "Intern", "jd_skills": {"required": ["Python"], "nice_to_have": ["React", "Docker"]}}
+        cv = pcv.plan(persona(data), job)
+        # b would add nothing a hasn't shown; c adds Docker.
+        self.assertEqual([x["name"] for x in cv["projects"]], ["a", "c"])
+        self.assertIn("shows docker", cv["projects"][1]["why"])
+
+    def test_readme_points_stand_in_for_highlights_and_pass_the_check(self):
+        data = json.loads(json.dumps(PERSONA))
+        data["projects"].append({
+            "name": "voicebot", "url": "https://github.com/asha/voicebot", "language": "Python",
+            "readme": {"summary": "A voice agent that books appointments.", "team": True,
+                       "points": ["Streams speech to an LLM and speaks the answer back in Python.",
+                                  "Books the slot through a REST API.", "Hands the call to a person when unsure."]}})
+        job = {"title": "AI Voice Intern", "jd_skills": {"required": ["Python", "LLM", "REST API"]}}
+        cv = pcv.plan(persona(data), job)
+        voice = next(x for x in cv["projects"] if x["name"] == "voicebot")
+        self.assertEqual(voice["description"], "A voice agent that books appointments.")
+        self.assertTrue(voice["team"])
+        self.assertEqual(pcv.verify(cv, persona(data)), [])
+        self.assertIsNone(pcv.check_claim("Built a voice agent that streams speech to an LLM in Python.",
+                                          pcv.project_sources(persona(data)["projects"][-1]), set(), 240))
+
+    def test_every_project_gets_the_same_number_of_bullets(self):
+        data = json.loads(json.dumps(PERSONA))
+        data["rules"].update({"min_bullets": 2, "max_bullets": 4})
+        data["projects"][1]["highlights"].append("Cut the index build from an hour to minutes.")
+        cv = pcv.plan(persona(data), AI_JOB)
+        # ragkit has four lines but the others only three, so all three show three.
+        self.assertEqual({len(x["highlights"]) for x in cv["projects"]}, {3})
+        for x in data["projects"]:
+            x.setdefault("highlights", [])
+            while x["highlights"] and len(x["highlights"]) < 4:
+                x["highlights"].append(f"Wrote part {len(x['highlights'])} of {x['name']}.")
+        self.assertEqual(pcv.plan(persona(data), AI_JOB)["bullets"], 4)
 
     def test_projects_per_cv_is_yours_to_set(self):
         data = json.loads(json.dumps(PERSONA))
@@ -177,8 +237,10 @@ class GroundingTests(unittest.TestCase):
         })
         cv = pcv.apply_tailoring(cv, f"```json\n{answer}\n```", p)
         self.assertEqual(cv["summary"], "AI developer who builds RAG and agent tools in Python.")
-        self.assertEqual(cv["projects"][0]["highlights"],
-                         ["Lifted answer accuracy from 76% to 95.8% with hybrid search in Python."])
+        # The refused line's place goes to one of yours, so the project keeps its full count.
+        self.assertEqual(cv["projects"][0]["highlights"][0],
+                         "Lifted answer accuracy from 76% to 95.8% with hybrid search in Python.")
+        self.assertEqual(len(cv["projects"][0]["highlights"]), cv["bullets"])
         self.assertEqual(cv["experience"][0]["highlights"], ["Built a FastAPI and PostgreSQL API."])
         whys = [r["why"] for r in cv["tailoring"]["rejected"]]
         self.assertTrue(any("10,000" in w or "10000" in w for w in whys), whys)
@@ -201,10 +263,11 @@ class GroundingTests(unittest.TestCase):
         self.assertTrue(any("40" in x for x in problems))
 
     def test_the_prompt_fences_the_job_and_carries_only_the_cv(self):
-        prompt = pcv.tailoring_prompt(pcv.plan(persona(), AI_JOB))
+        prompt = pcv.tailoring_prompt(pcv.plan(persona(), AI_JOB), persona())
         self.assertIn("<job>", prompt)
         self.assertIn("ragkit", prompt)
         self.assertNotIn("asha@example.com", prompt)  # contact details never go to the model
+        self.assertIn("exactly 3 bullets for every project", prompt)
 
 
 class BuildTests(unittest.TestCase):
@@ -272,10 +335,86 @@ class BuildTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no such job"):
             pcv.build("nope", state=self.state, persona_path=self.persona_path, base=self.base, compile_pdf=False)
 
+    def measuring_typst(self, pages_for=lambda cv: 1, fill=lambda line: 0.9):
+        """A stand-in for Typst that reports the layout of the cv.json it was given."""
+        def run(source, pdf, root):
+            cv = json.loads((root / "cv.json").read_text(encoding="utf-8"))
+            pdf.write_bytes(b"%PDF-1.4\n")
+            bullets = [{"kind": "project", "text": line, "fill": fill(line)}
+                       for p in cv["projects"] for line in p["highlights"]]
+            bullets += [{"kind": "experience", "text": line, "fill": 0.9}
+                        for e in cv["experience"] for line in e["highlights"]]
+            return {"pages": pages_for(cv), "bullets": bullets}
+        return run
+
+    def test_a_measured_cv_that_fits_passes_the_layout_check(self):
+        report = self.build(compile_pdf=self.measuring_typst())
+        self.assertEqual(report["layout"], {"measured": True, "ok": True, "pages": 1, "problems": []})
+        record = json.loads((report["dir"] / "cv.json").read_text(encoding="utf-8"))
+        self.assertTrue(record["layout"]["ok"])
+
+    def test_more_bullets_than_fit_on_a_page_drop_to_min_bullets_for_every_project(self):
+        data = json.loads(json.dumps(PERSONA))
+        for project in data["projects"]:
+            if project.get("highlights"):
+                project["highlights"].append(f"Wrote the docs for {project['name']}.")
+        self.persona_path.write_text(json.dumps(data), encoding="utf-8")
+        report = self.build(compile_pdf=self.measuring_typst(pages_for=lambda cv: 2 if cv["bullets"] == 4 else 1))
+        self.assertEqual(report["bullets"], 3)
+        self.assertTrue(report["layout"]["ok"])
+        cv = json.loads((report["dir"] / "cv.json").read_text(encoding="utf-8"))
+        self.assertEqual({len(p["highlights"]) for p in cv["projects"]}, {3})
+
+    def test_a_cv_that_never_fits_one_page_is_reported_and_the_cli_fails(self):
+        report = self.build(compile_pdf=self.measuring_typst(pages_for=lambda cv: 2))
+        self.assertFalse(report["layout"]["ok"])
+        self.assertEqual(report["layout"]["problems"][0]["where"], "pages")
+
+    def test_a_line_that_wraps_or_runs_short_goes_back_to_the_model_once(self):
+        prompts = []
+        long_line = "Raised answer accuracy from 76% to 95.8% with hybrid search in Python."
+        fixed = "Raised answer accuracy from 76% to 95.8% using hybrid search, all in Python."
+
+        def model(prompt, settings):
+            prompts.append(prompt)
+            if "don't fit their printed line" in prompt:
+                return json.dumps({"projects": {"https://github.com/asha/ragkit": {"0": fixed}}})
+            return json.dumps({})
+        typst = self.measuring_typst(fill=lambda line: 1.2 if line == long_line else 0.9)
+        report = self.build(ask_model=model, compile_pdf=typst)
+        self.assertEqual(len(prompts), 2)
+        self.assertIn("120% of the line", prompts[1])
+        self.assertTrue(report["layout"]["ok"], report["layout"])
+        cv = json.loads((report["dir"] / "cv.json").read_text(encoding="utf-8"))
+        self.assertEqual(cv["projects"][0]["highlights"][0], fixed)
+
+    def test_a_layout_fix_that_makes_something_up_is_refused(self):
+        def model(prompt, settings):
+            if "don't fit their printed line" in prompt:
+                return json.dumps({"projects": {"https://github.com/asha/ragkit": {"0": "Served 10,000 users."}}})
+            return "{}"
+        report = self.build(ask_model=model, compile_pdf=self.measuring_typst(fill=lambda line: 0.5))
+        self.assertFalse(report["layout"]["ok"])
+        self.assertTrue(any("10000" in r["why"] or "10,000" in r["why"] for r in report["tailoring"]["rejected"]))
+
+    def test_experience_lines_must_not_wrap_but_may_run_short(self):
+        p = persona()
+        cv = pcv.plan(p, AI_JOB)
+        layout = {"pages": 1, "bullets": [{"kind": "experience", "text": "Wrote docs.", "fill": 0.3},
+                                          {"kind": "activity", "text": "Ran camps.", "fill": 1.05}]}
+        problems = pcv.layout_problems(cv, layout, p)
+        self.assertEqual([x["where"] for x in problems], ["activity line"])
+
+    def test_without_typst_only_the_counts_are_checked(self):
+        report = self.build()
+        self.assertEqual(report["layout"], {"measured": False, "ok": None, "problems": []})
+
     @unittest.skipUnless(pcv._typst(), "Typst isn't installed")
-    def test_the_template_compiles_to_one_page(self):
+    def test_the_template_compiles_to_one_page_and_reports_its_layout(self):
         report = self.build(compile_pdf=None)
-        self.assertEqual(report["pages"] if report["pages"] is not None else 1, 1)
+        self.assertEqual(report["pages"], 1)
+        self.assertTrue(report["layout"]["measured"])
+        self.assertFalse(any(x["where"] == "pages" for x in report["layout"]["problems"]))
 
 
 if __name__ == "__main__":
