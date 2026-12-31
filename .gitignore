@@ -34,6 +34,10 @@ salary_data.json
 job_watchlist.json
 # Your skills and levels for tools/fit_score.py.
 fit_profile.json
+# Your persona (facts a tailored CV may use) for tools/persona.py and persona_cv.py.
+persona.json
+# Tailored one-page CVs from tools/persona_cv.py.
+cv/persona/
 # Settings and run records of tools/pipeline.py.
 pipeline_settings.json
 **/job_scraper/last_run.json

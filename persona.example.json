@@ -1,0 +1,30 @@
+{
+  "_comment": "Your persona for tailored CVs (tools/persona.py, tools/persona_cv.py). Run `python3 tools/persona.py init` to copy this to persona.json (gitignored) and replace every [PLACEHOLDER] with your own facts. A tailored CV may only use what is written here. Projects come from your public GitHub: set rules.github_user, then run `python3 tools/persona.py github --user <name> --write`, and add highlights (one line each, in your own words) to the projects you want shown. summaries is optional: a summary per kind of role (ai, backend, fullstack, data, devops, security) used instead of summary for that kind. PERSONA_CV.md explains every field.",
+  "name": "[YOUR_NAME]",
+  "headline": "[YOUR_HEADLINE]",
+  "location": "[YOUR_CITY], [YOUR_COUNTRY]",
+  "contact": {
+    "email": "[YOUR_EMAIL]",
+    "phone": "",
+    "links": [
+      {"label": "github.com/[YOUR_GITHUB]", "url": "https://github.com/[YOUR_GITHUB]"}
+    ]
+  },
+  "summary": "[ONE_OR_TWO_SENTENCES_ABOUT_YOU]",
+  "summaries": {},
+  "education": [
+    {"school": "[INSTITUTION]", "place": "[CITY]", "degree": "[DEGREE]", "detail": "[GRADE]", "dates": "[YEAR_START] - [YEAR_END]", "highlights": []}
+  ],
+  "experience": [],
+  "projects": [],
+  "skills": [
+    {"group": "Languages", "items": []}
+  ],
+  "activities": [],
+  "rules": {
+    "github_user": "",
+    "projects_per_cv": 3,
+    "hand_added_projects": false,
+    "page_limit": 1
+  }
+}
