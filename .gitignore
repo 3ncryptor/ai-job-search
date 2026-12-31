@@ -40,6 +40,8 @@ persona.json
 cv/persona/
 # Cold emails, follow-ups and referral asks from tools/outreach.py.
 **/job_scraper/outreach.json
+# Strong-match alerts already sent, from tools/alerts.py.
+**/job_scraper/alerts.json
 # Settings and run records of tools/pipeline.py.
 pipeline_settings.json
 **/job_scraper/last_run.json

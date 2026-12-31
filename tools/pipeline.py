@@ -60,6 +60,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import alerts  # noqa: E402
 import auto_rank  # noqa: E402
 import company_feeds  # noqa: E402
 import fit_score  # noqa: E402
@@ -156,6 +157,9 @@ DEFAULT_SETTINGS = {
     # Cold emails and referral asks (tools/outreach.py): when a follow-up is due, how many, and a
     # daily cap on first emails you mark sent. Nothing is ever sent for you.
     "outreach": dict(outreach.DEFAULTS),
+    # A message to your phone (ntfy) and a list on the dashboard when a job passes your filters
+    # with a fit score or rank of at least min_score (tools/alerts.py). Off until you turn it on.
+    "alerts": dict(alerts.DEFAULTS),
 }
 
 
@@ -212,7 +216,7 @@ def validate_settings(doc) -> dict:
     errors = []
     known = {"_comment", "queries", "jobage_days", "company_feeds", "portals", "limit_per_search",
              "max_details_per_run", "fit_bands", "reading", "web_search", "ranking", "notion", "tailoring",
-             "outreach"}
+             "outreach", "alerts"}
     if set(doc) - known:
         errors.append(f"unknown setting(s): {sorted(set(doc) - known)}")
     queries = doc.get("queries")
@@ -306,10 +310,11 @@ def validate_settings(doc) -> dict:
         errors.append("tailoring.enabled must be true or false")
     _int(tailoring.get("timeout_seconds"), "tailoring.timeout_seconds", 10, 900, errors)
     _check_command(tailoring.get("command"), "tailoring.command", errors)
-    try:
-        outreach.validate_settings(doc.get("outreach"))
-    except ValueError as exc:
-        errors.append(str(exc))
+    for check, key in ((outreach.validate_settings, "outreach"), (alerts.validate_settings, "alerts")):
+        try:
+            check(doc.get(key))
+        except ValueError as exc:
+            errors.append(str(exc))
     if errors:
         raise ValueError("; ".join(errors))
     return doc
@@ -715,9 +720,20 @@ def make_notion_store(paths: Paths, settings: dict):
                                     include_failed=settings["notion"]["include_failed"])
 
 
+def _alerts(paths: Paths, settings: dict, today: date, opener=None) -> dict:
+    """Strong matches since the last run, to the dashboard and (with ntfy_url) your phone."""
+    if not settings["alerts"]["enabled"] or not paths.state.exists():
+        return {"alerted": 0, "sent": False}
+    try:
+        return alerts.run(load_state(paths.state)[1], settings["alerts"], path=paths.state.parent / "alerts.json",
+                          today=today, opener=opener)
+    except (OSError, ValueError) as exc:
+        return {"alerted": 0, "sent": False, "error": str(exc)[:300]}
+
+
 def run(paths: Paths, today=None, dry_run=False, run_portal=run_portal, feeds_search=company_feeds.search,
         ask_model=ask_claude, which=shutil.which, make_store=make_notion_store, search_model=None,
-        rank_model=None) -> dict:
+        rank_model=None, alert_opener=None) -> dict:
     """One whole run. Returns the summary also written to last_run.json."""
     search_model = search_model or functools.partial(ask_claude, step="web_search")
     rank_model = rank_model or functools.partial(ask_claude, step="ranking")
@@ -790,6 +806,7 @@ def run(paths: Paths, today=None, dry_run=False, run_portal=run_portal, feeds_se
         if not dry_run:
             # After the store, readings and ranking, so the rows carry this run's scores.
             summary["notion"] = _notion(paths, settings, make_store)
+            summary["alerts"] = _alerts(paths, settings, today, alert_opener)
         summary["finished"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
         if not dry_run:
             _write_json(paths.last_run, summary)

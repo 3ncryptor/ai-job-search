@@ -375,6 +375,20 @@ class RunTests(unittest.TestCase):
         self.assertEqual(prompts, [])
         self.assertIn({"source": "claude-search", "error": "claude is not installed"}, summary["source_errors"])
 
+    def test_a_run_alerts_strong_matches_after_the_store(self):
+        ws = Workspace(settings={"queries": ["intern"], "alerts": {"enabled": True, "min_score": 0}},
+                       filters={"region": {"countries": ["India"]}},
+                       profile={"skills": [{"name": "Python", "level": "strong"}]})
+        self.addCleanup(ws.close)
+        summary, _ = self.run_pipeline(ws)
+        self.assertGreaterEqual(summary["alerts"]["alerted"], 1)
+        self.assertFalse(summary["alerts"]["sent"])  # no ntfy_url: the dashboard only
+        self.assertTrue((ws.root / "job_scraper" / "alerts.json").exists())
+        off = Workspace(settings={"queries": ["intern"]})
+        self.addCleanup(off.close)
+        summary, _ = self.run_pipeline(off)
+        self.assertEqual(summary["alerts"], {"alerted": 0, "sent": False})
+
     def test_ranking_scores_new_passing_jobs_the_way_rank_does(self):
         ws = Workspace(settings={"queries": ["intern"], "web_search": {"enabled": True},
                                  "ranking": {"enabled": True, "max_per_run": 1}},
