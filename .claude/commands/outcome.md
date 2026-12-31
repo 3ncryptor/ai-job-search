@@ -93,6 +93,8 @@ Enter this branch from the `followup` argument (Step 0) or from the offer under 
 
 **Candidates.** An application qualifies when its status is neither final nor `drafted`, the threshold has passed since its `date` or the latest dated entry in `notes`, whichever is more recent (the same days-quiet calculation as Step 1.3), and it has fewer than **two** logged follow-ups. Count `followed up YYYY-MM-DD` markers only for that cap, not as the only activity that resets the quiet clock: a dated interview update or employer reply recorded by `/outcome` or `/gmail-sync` resets it too. Parse dates defensively - skip rows whose dates do not parse and say so rather than guessing. Present qualifying applications as a table (company, role, days quiet, follow-ups sent, channel, contact person) and draft only for the ones the user picks.
 
+**Cold emails are not tracker rows.** A cold email to a founder or hiring lead (`/coldmail`) and its one follow-up live in `job_scraper/outreach.json`, drafted by `tools/outreach.py due` and shown on the dashboard's Outreach page; this branch never drafts for them. Once the company invites an application, the tracker row starts as usual.
+
 **Threshold.** The 10-day default is deliberately earlier than `/gmail-sync`'s 30-day staleness flag (its Step 9): that check is a read-only alarm that a row has been forgotten entirely; this branch is the proactive nudge while a reply is still plausible. The two numbers serve different moments, which is why they differ.
 
 **Drafting.** For each selected application:

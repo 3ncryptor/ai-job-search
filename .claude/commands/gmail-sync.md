@@ -108,7 +108,12 @@ A row leaving `drafted` shows its date change in the status cell, as row 3 does:
 
 ### Stale Applications (30+ days, no activity)
 - **<Company>** - last activity YYYY-MM-DD, still `<status>`.
+
+### Replies to Your Cold Emails (reply "approve all" covers these too)
+- **<Company>** - "<subject>" from <sender>: mark the cold email replied (stops its follow-up).
 ```
+
+**Replies to cold emails.** When `job_scraper/outreach.json` exists, a message whose From address (from the fetched message, Step 4) is the `contact.email` of a `cold_email` item with status `sent` is a reply to it, whether or not the company has a tracker row. List it under "Replies to Your Cold Emails"; on approval, Step 7a runs `python3 tools/outreach.py replied <id>`, which records the reply and stops that email's follow-up. A cold email is not a tracker row: nothing else is written for it. To find these, add the `contact.email` of every `sent` cold email to Step 3's query as a `{from:<address> ...}` OR-group.
 
 If the Proposed Changes table would be empty, say so briefly and skip straight to Step 8 (Update State) - there is nothing to approve. Offers still land in the Proposed Changes table (the tracker moves to `offer`); it's only `hired`/`offer_declined` that are never proposed.
 

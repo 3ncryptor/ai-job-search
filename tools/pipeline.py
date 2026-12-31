@@ -65,6 +65,7 @@ import company_feeds  # noqa: E402
 import fit_score  # noqa: E402
 import job_filters  # noqa: E402
 import notion_store  # noqa: E402
+import outreach  # noqa: E402
 import scrape_state  # noqa: E402
 import web_search  # noqa: E402
 from job_key import make_key  # noqa: E402
@@ -152,6 +153,9 @@ DEFAULT_SETTINGS = {
         "timeout_seconds": 180,
         "command": ["claude", "-p", "--output-format", "text", "--max-turns", "1"],
     },
+    # Cold emails and referral asks (tools/outreach.py): when a follow-up is due, how many, and a
+    # daily cap on first emails you mark sent. Nothing is ever sent for you.
+    "outreach": dict(outreach.DEFAULTS),
 }
 
 
@@ -207,7 +211,8 @@ def validate_settings(doc) -> dict:
         raise ValueError("pipeline settings must be a JSON object")
     errors = []
     known = {"_comment", "queries", "jobage_days", "company_feeds", "portals", "limit_per_search",
-             "max_details_per_run", "fit_bands", "reading", "web_search", "ranking", "notion", "tailoring"}
+             "max_details_per_run", "fit_bands", "reading", "web_search", "ranking", "notion", "tailoring",
+             "outreach"}
     if set(doc) - known:
         errors.append(f"unknown setting(s): {sorted(set(doc) - known)}")
     queries = doc.get("queries")
@@ -301,6 +306,10 @@ def validate_settings(doc) -> dict:
         errors.append("tailoring.enabled must be true or false")
     _int(tailoring.get("timeout_seconds"), "tailoring.timeout_seconds", 10, 900, errors)
     _check_command(tailoring.get("command"), "tailoring.command", errors)
+    try:
+        outreach.validate_settings(doc.get("outreach"))
+    except ValueError as exc:
+        errors.append(str(exc))
     if errors:
         raise ValueError("; ".join(errors))
     return doc

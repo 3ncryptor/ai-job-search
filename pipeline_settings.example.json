@@ -35,5 +35,6 @@
     "enabled": false,
     "timeout_seconds": 180,
     "command": ["claude", "-p", "--output-format", "text", "--max-turns", "1"]
-  }
+  },
+  "outreach": {"follow_up_after_days": 7, "max_follow_ups": 1, "daily_cap": 10, "referral_apply_anyway_days": 3}
 }

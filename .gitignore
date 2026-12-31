@@ -38,6 +38,8 @@ fit_profile.json
 persona.json
 # Tailored one-page CVs from tools/persona_cv.py.
 cv/persona/
+# Cold emails, follow-ups and referral asks from tools/outreach.py.
+**/job_scraper/outreach.json
 # Settings and run records of tools/pipeline.py.
 pipeline_settings.json
 **/job_scraper/last_run.json
