@@ -84,7 +84,8 @@ CLAUDE_HARDENING = ["--strict-mcp-config", "--disallowedTools",
 SEARCH_HARDENING = ["--strict-mcp-config", "--allowedTools", "WebSearch WebFetch", "--disallowedTools",
                     "Bash Edit Write MultiEdit NotebookEdit Read Glob Grep Task TodoWrite"]
 # Each step that starts Claude Code: its settings block and the flags added to its command.
-CLAUDE_STEPS = {"reading": CLAUDE_HARDENING, "web_search": SEARCH_HARDENING, "ranking": CLAUDE_HARDENING}
+CLAUDE_STEPS = {"reading": CLAUDE_HARDENING, "web_search": SEARCH_HARDENING, "ranking": CLAUDE_HARDENING,
+                "tailoring": CLAUDE_HARDENING}
 FORBIDDEN_COMMAND_FLAGS = ("dangerously", "permission", "allowedtools", "add-dir", "mcp-config", "settings")
 PORTAL_TIMEOUT = 120
 PORTAL_NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
@@ -144,6 +145,13 @@ DEFAULT_SETTINGS = {
     },
     # Push to the Notion database after each run (tools/notion_store.py; needs NOTION_TOKEN and setup).
     "notion": {"enabled": False, "include_failed": False},
+    # Claude Code rewords a tailored CV (tools/persona_cv.py) when you build one, with no tools and
+    # only your persona; every rewrite is checked against what you wrote. Off until you turn it on.
+    "tailoring": {
+        "enabled": False,
+        "timeout_seconds": 180,
+        "command": ["claude", "-p", "--output-format", "text", "--max-turns", "1"],
+    },
 }
 
 
@@ -199,7 +207,7 @@ def validate_settings(doc) -> dict:
         raise ValueError("pipeline settings must be a JSON object")
     errors = []
     known = {"_comment", "queries", "jobage_days", "company_feeds", "portals", "limit_per_search",
-             "max_details_per_run", "fit_bands", "reading", "web_search", "ranking", "notion"}
+             "max_details_per_run", "fit_bands", "reading", "web_search", "ranking", "notion", "tailoring"}
     if set(doc) - known:
         errors.append(f"unknown setting(s): {sorted(set(doc) - known)}")
     queries = doc.get("queries")
@@ -285,6 +293,14 @@ def validate_settings(doc) -> dict:
     notion = doc.get("notion")
     if not isinstance(notion, dict) or not all(isinstance(notion.get(k), bool) for k in ("enabled", "include_failed")):
         errors.append("notion.enabled and notion.include_failed must be true or false")
+    tailoring = doc.get("tailoring")
+    if not isinstance(tailoring, dict):
+        errors.append("tailoring must be an object")
+        tailoring = {}
+    if not isinstance(tailoring.get("enabled"), bool):
+        errors.append("tailoring.enabled must be true or false")
+    _int(tailoring.get("timeout_seconds"), "tailoring.timeout_seconds", 10, 900, errors)
+    _check_command(tailoring.get("command"), "tailoring.command", errors)
     if errors:
         raise ValueError("; ".join(errors))
     return doc

@@ -1,0 +1,251 @@
+"""A one-page CV per job, built only from the persona, with every reworded line checked."""
+
+import json
+import sys
+import tempfile
+import unittest
+from datetime import date
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tools"))
+import persona as persona_mod  # noqa: E402
+import persona_cv as pcv  # noqa: E402
+
+PERSONA = {
+    "name": "Asha Rao", "location": "Pune, India",
+    "summary": "Backend developer who builds LLM tools in Python and TypeScript.",
+    "summaries": {"ai": "AI developer: I build RAG and agent tools in Python."},
+    "contact": {"email": "asha@example.com", "links": [{"label": "github.com/asha", "url": "https://github.com/asha"}]},
+    "education": [{"school": "Example University", "degree": "B.Tech CS", "detail": "CGPA 8.1",
+                   "dates": "2024 - 2028"}],
+    "experience": [{"org": "Acme", "title": "Intern", "dates": "2026",
+                    "highlights": ["Wrote docs for the team.", "Built an API in FastAPI and PostgreSQL."]}],
+    "skills": [{"group": "Web", "items": ["React", "Next.js"]},
+               {"group": "AI", "items": ["LLM", "RAG", "LangChain"]},
+               {"group": "Languages", "items": ["Python", "TypeScript"]}],
+    "projects": [
+        {"name": "shopfront", "url": "https://github.com/asha/shopfront", "language": "TypeScript",
+         "description": "A storefront in Next.js and React.", "highlights": ["Built the cart in React."],
+         "pushed_at": "2026-11-01T00:00:00Z"},
+        {"name": "ragkit", "url": "https://github.com/asha/ragkit", "language": "Python", "topics": ["llm", "rag"],
+         "description": "Retrieval toolkit for LLM apps.",
+         "highlights": ["Packaged it for PyPI.",
+                        "Raised answer accuracy from 76% to 95.8% with hybrid search in Python."],
+         "pushed_at": "2026-12-01T00:00:00Z"},
+        {"name": "dotfiles", "url": "https://github.com/asha/dotfiles", "description": "My shell setup.",
+         "hide": True},
+        {"name": "empty", "url": "https://github.com/asha/empty"},
+        {"name": "cli", "url": "https://github.com/asha/cli", "language": "Go", "description": "A Go CLI.",
+         "highlights": ["Wrote it in Go."]},
+        {"name": "infra", "url": "https://github.com/asha/infra", "description": "Docker and Terraform for my apps.",
+         "highlights": ["Deployed with Docker on AWS."]},
+    ],
+    "rules": {"github_user": "asha", "projects_per_cv": 3},
+}
+AI_JOB = {"title": "AI Engineering Intern", "company": "Globex",
+          "jd_skills": {"required": ["Python", "LLM"], "nice_to_have": ["LangChain", "Docker"]}}
+WEB_JOB = {"title": "Frontend Intern", "company": "Initech", "fit_skills_found": ["react", "next.js", "typescript"]}
+
+
+def persona(data=PERSONA):
+    checked, errors = persona_mod.validate(json.loads(json.dumps(data)))
+    assert not errors, errors
+    return checked
+
+
+class ArchetypeTests(unittest.TestCase):
+    def test_title_and_skills_pick_the_kind_of_role(self):
+        for title, skills, kind in (
+                ("AI Engineering Intern", {"required": ["python"]}, "ai"),
+                ("Backend Developer Intern", {"required": ["node.js"]}, "backend"),
+                ("Full-Stack Intern", {}, "fullstack"),
+                ("Data Engineer Intern", {}, "data"),
+                ("SRE Intern", {}, "devops"),
+                ("Security Analyst Intern", {}, "security"),
+                ("Intern", {"required": ["pytorch", "nlp"]}, "ai"),
+                ("Operations Intern", {}, "general")):
+            with self.subTest(title=title):
+                self.assertEqual(pcv.archetype(title, skills), kind)
+
+    def test_a_title_word_inside_another_word_does_not_count(self):
+        self.assertEqual(pcv.archetype("Email marketing intern", {}), "general")  # "ai" inside "email"
+
+
+class PlanTests(unittest.TestCase):
+    def test_projects_matching_the_job_come_first_and_hidden_or_empty_never(self):
+        cv = pcv.plan(persona(), AI_JOB)
+        names = [p["name"] for p in cv["projects"]]
+        self.assertEqual(names[0], "ragkit")
+        self.assertEqual(len(names), 3)
+        self.assertNotIn("dotfiles", names)
+        self.assertNotIn("empty", names)
+        self.assertEqual(cv["archetype"], "ai")
+        self.assertEqual(cv["summary"], PERSONA["summaries"]["ai"])
+
+    def test_the_web_job_gets_the_web_project_and_the_plain_summary(self):
+        cv = pcv.plan(persona(), WEB_JOB)
+        self.assertEqual(cv["projects"][0]["name"], "shopfront")
+        self.assertEqual(cv["archetype"], "fullstack")
+        self.assertEqual(cv["summary"], PERSONA["summary"])
+        self.assertEqual(cv["skills"][0]["group"], "Web")
+
+    def test_lines_naming_the_jobs_skills_move_up_and_nothing_is_added(self):
+        cv = pcv.plan(persona(), AI_JOB)
+        ragkit = cv["projects"][0]
+        self.assertEqual(ragkit["highlights"][0], PERSONA["projects"][1]["highlights"][1])
+        self.assertEqual(sorted(ragkit["highlights"]), sorted(PERSONA["projects"][1]["highlights"]))
+        self.assertEqual(pcv.verify(cv, persona()), [])
+        # Your order stays when no line names the job's skills.
+        self.assertEqual(cv["experience"][0]["highlights"], PERSONA["experience"][0]["highlights"])
+        backend = pcv.plan(persona(), {"title": "Backend Intern", "jd_skills": {"required": ["FastAPI"]}})
+        self.assertEqual(backend["experience"][0]["highlights"][0], "Built an API in FastAPI and PostgreSQL.")
+
+    def test_the_match_says_which_job_skills_you_have(self):
+        cv = pcv.plan(persona(), AI_JOB)
+        self.assertIn("python", cv["match"]["covered"])
+        self.assertIn("docker", cv["match"]["covered"])
+
+    def test_projects_per_cv_is_yours_to_set(self):
+        data = json.loads(json.dumps(PERSONA))
+        data["rules"]["projects_per_cv"] = 1
+        self.assertEqual(len(pcv.plan(persona(data), AI_JOB)["projects"]), 1)
+
+
+class GroundingTests(unittest.TestCase):
+    SOURCES = ["Raised answer accuracy from 76% to 95.8% with hybrid search in Python."]
+
+    def test_a_faithful_rewording_passes(self):
+        self.assertIsNone(pcv.check_claim("Lifted accuracy from 76% to 95.8% using hybrid search in Python.",
+                                          self.SOURCES, set(), 240))
+
+    def test_a_new_number_skill_or_name_is_refused(self):
+        for line, fragment in (
+                ("Raised accuracy from 76% to 99% with hybrid search.", "99"),
+                ("Raised accuracy to 95.8% with hybrid search on Kubernetes.", "kubernetes"),
+                ("Raised accuracy to 95.8% for Google with hybrid search.", "Google"),
+                ("Raised accuracy to 95.8% \u2014 with hybrid search.", "em dash"),
+                ("x" * 300, "characters")):
+            with self.subTest(line=line[:40]):
+                self.assertIn(fragment, pcv.check_claim(line, self.SOURCES, set(), 240))
+
+    def test_a_skill_from_your_skills_list_may_be_named(self):
+        self.assertIsNone(pcv.check_claim("Built hybrid search in Python with LangChain.", self.SOURCES,
+                                          {"langchain"}, 240))
+
+    def test_apply_tailoring_keeps_good_rewrites_and_your_line_for_the_rest(self):
+        p = persona()
+        cv = pcv.plan(p, AI_JOB)
+        answer = json.dumps({
+            "summary": "AI developer who builds RAG and agent tools in Python.",
+            "projects": {"https://github.com/asha/ragkit": [
+                "Lifted answer accuracy from 76% to 95.8% with hybrid search in Python.",
+                "Served 10,000 users a day.",
+            ], "https://github.com/asha/nope": ["x"]},
+            "experience": {"0": ["Built a FastAPI and PostgreSQL API."], "7": ["x"]},
+        })
+        cv = pcv.apply_tailoring(cv, f"```json\n{answer}\n```", p)
+        self.assertEqual(cv["summary"], "AI developer who builds RAG and agent tools in Python.")
+        self.assertEqual(cv["projects"][0]["highlights"],
+                         ["Lifted answer accuracy from 76% to 95.8% with hybrid search in Python."])
+        self.assertEqual(cv["experience"][0]["highlights"], ["Built a FastAPI and PostgreSQL API."])
+        whys = [r["why"] for r in cv["tailoring"]["rejected"]]
+        self.assertTrue(any("10,000" in w or "10000" in w for w in whys), whys)
+        self.assertIn("not a project on this CV", whys)
+        self.assertIn("no such entry", whys)
+        self.assertEqual(cv["tailoring"]["by"], "claude")
+        self.assertEqual(pcv.verify(cv, p), [])
+
+    def test_a_broken_answer_is_an_error(self):
+        with self.assertRaises(ValueError):
+            pcv.apply_tailoring(pcv.plan(persona(), AI_JOB), "Sure! Here you go.", persona())
+
+    def test_verify_catches_a_project_or_line_that_isnt_yours(self):
+        p = persona()
+        cv = pcv.plan(p, AI_JOB)
+        cv["projects"].append({"name": "Client portal", "url": "https://example.com", "highlights": []})
+        cv["experience"][0]["highlights"].append("Led a team of 40.")
+        problems = pcv.verify(cv, p)
+        self.assertTrue(any("Client portal" in x for x in problems))
+        self.assertTrue(any("40" in x for x in problems))
+
+    def test_the_prompt_fences_the_job_and_carries_only_the_cv(self):
+        prompt = pcv.tailoring_prompt(pcv.plan(persona(), AI_JOB))
+        self.assertIn("<job>", prompt)
+        self.assertIn("ragkit", prompt)
+        self.assertNotIn("asha@example.com", prompt)  # contact details never go to the model
+
+
+class BuildTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        root = Path(self.tmp.name)
+        self.persona_path = root / "persona.json"
+        self.persona_path.write_text(json.dumps(PERSONA), encoding="utf-8")
+        self.state = root / "seen_jobs.json"
+        self.state.write_text(json.dumps({"seen": {"globex_ai": AI_JOB}}), encoding="utf-8")
+        self.base = root / "cv" / "persona"
+
+    def build(self, **kwargs):
+        kwargs.setdefault("compile_pdf", False)
+        return pcv.build("globex_ai", state=self.state, persona_path=self.persona_path, base=self.base,
+                         today=date(2026, 12, 31), **kwargs)
+
+    def test_build_writes_the_record_and_a_page_without_scripts(self):
+        report = self.build()
+        folder = self.base / "globex_ai_engineering_intern"
+        self.assertEqual(report["dir"], folder)
+        cv = json.loads((folder / "cv.json").read_text(encoding="utf-8"))
+        self.assertEqual(cv["built"], "2026-12-31")
+        page = (folder / "cv.html").read_text(encoding="utf-8")
+        self.assertIn("ragkit", page)
+        self.assertNotIn("<script", page.lower())
+        self.assertEqual(sorted(report["files"]), ["html", "json"])
+
+    def test_html_escapes_what_the_persona_holds(self):
+        data = json.loads(json.dumps(PERSONA))
+        data["summary"] = "I build <script>alert(1)</script> tools."
+        self.persona_path.write_text(json.dumps(data), encoding="utf-8")
+        self.state.write_text(json.dumps({"seen": {"globex_ai": WEB_JOB}}), encoding="utf-8")
+        self.build()
+        page = next(self.base.glob("*/cv.html")).read_text(encoding="utf-8")
+        self.assertNotIn("<script>", page)
+        self.assertIn("&lt;script&gt;", page)
+
+    def test_claude_rewrites_go_through_the_check(self):
+        def model(prompt, settings):
+            return json.dumps({"summary": "AI developer at Google building RAG tools in Python."})
+        report = self.build(ask_model=model)
+        self.assertEqual(report["tailoring"]["by"], "rules")
+        self.assertIn("Google", report["tailoring"]["rejected"][0]["why"])
+
+    def test_a_failing_model_still_builds_the_rules_cv(self):
+        def model(prompt, settings):
+            raise RuntimeError("claude is not installed")
+        report = self.build(ask_model=model)
+        self.assertIn("claude is not installed", report["tailoring"]["error"])
+
+    def test_typst_is_given_the_data_file_and_a_copy_of_the_template(self):
+        calls = []
+
+        def fake_typst(source, pdf, root):
+            calls.append((source.name, pdf.name, root))
+            pdf.write_bytes(b"%PDF-1.4\n")
+        report = self.build(compile_pdf=fake_typst)
+        self.assertEqual(calls[0][:2], ("cv.typ", "cv.pdf"))
+        self.assertTrue((calls[0][2] / "cv.json").is_file())
+        self.assertIn("pdf", report["files"])
+
+    def test_an_unknown_job_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "no such job"):
+            pcv.build("nope", state=self.state, persona_path=self.persona_path, base=self.base, compile_pdf=False)
+
+    @unittest.skipUnless(pcv._typst(), "Typst isn't installed")
+    def test_the_template_compiles_to_one_page(self):
+        report = self.build(compile_pdf=None)
+        self.assertEqual(report["pages"] if report["pages"] is not None else 1, 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

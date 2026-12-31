@@ -30,5 +30,10 @@
     "timeout_seconds": 180,
     "command": ["claude", "-p", "--output-format", "text", "--max-turns", "1"]
   },
-  "notion": {"enabled": false, "include_failed": false}
+  "notion": {"enabled": false, "include_failed": false},
+  "tailoring": {
+    "enabled": false,
+    "timeout_seconds": 180,
+    "command": ["claude", "-p", "--output-format", "text", "--max-turns", "1"]
+  }
 }

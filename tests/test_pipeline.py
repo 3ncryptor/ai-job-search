@@ -136,6 +136,8 @@ class SettingsTests(unittest.TestCase):
         cases = [
             ({"queries": "intern"}, "queries"),
             ({"jobage_days": -1}, "jobage_days"),
+            ({"tailoring": {"enabled": "yes"}}, "tailoring.enabled"),
+            ({"tailoring": {"command": ["claude", "--dangerously-skip-permissions"]}}, "tailoring.command"),
             ({"portals": {"../evil": {"enabled": True, "searches": []}}}, "portal name"),
             ({"portals": {"himalayas-search": {"enabled": True, "searches": [{"cookie": "x"}]}}}, "cookie"),
             ({"portals": {"himalayas-search": {"enabled": True, "searches": [{"location": "--help"}]}}}, "location"),
@@ -501,7 +503,8 @@ class ModelCallTests(unittest.TestCase):
 
     def test_each_step_gets_its_own_tools(self):
         settings = pl.validate_settings(json.loads((ROOT / "pipeline_settings.example.json").read_text()))
-        for step, hardening in (("web_search", pl.SEARCH_HARDENING), ("ranking", pl.CLAUDE_HARDENING)):
+        for step, hardening in (("web_search", pl.SEARCH_HARDENING), ("ranking", pl.CLAUDE_HARDENING),
+                                ("tailoring", pl.CLAUDE_HARDENING)):
             with self.subTest(step=step), mock.patch.object(pl.subprocess, "run") as run:
                 run.return_value = mock.Mock(returncode=0, stdout="{}", stderr="")
                 pl.ask_claude("PROMPT", settings, step=step)
