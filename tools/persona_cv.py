@@ -153,8 +153,10 @@ def pick_projects(persona: dict, skills: dict, kind: str) -> list[dict]:
         if project["hide"] or not (project["highlights"] or project["summary"] or project["description"]):
             continue
         has = _skills_of(project_text(project))
+        # Lines you wrote about a project are what a reader can judge it by, so a described project
+        # outweighs a one-line blurb that matches one more required skill.
         points = (2 * len(has & required) + len(has & nice) + 0.5 * len(has & kind_skills)
-                  + (0.5 if project["highlights"] else 0))
+                  + (2.5 if project["highlights"] else 0))
         scored.append((-points, -_recency(project), index, project, sorted(has & (required | nice))))
     scored.sort(key=lambda row: row[:3])
     limit = persona["rules"]["projects_per_cv"]

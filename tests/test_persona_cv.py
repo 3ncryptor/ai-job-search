@@ -106,6 +106,20 @@ class PlanTests(unittest.TestCase):
         self.assertIn("python", cv["match"]["covered"])
         self.assertIn("docker", cv["match"]["covered"])
 
+    def test_a_project_you_described_beats_a_blurb_with_one_more_required_skill(self):
+        data = json.loads(json.dumps(PERSONA))
+        data["projects"] = [
+            {"name": "toy", "url": "https://github.com/asha/toy", "language": "JavaScript",
+             "description": "A joke browser extension.", "pushed_at": "2026-12-20T00:00:00Z"},
+            {"name": "api", "url": "https://github.com/asha/api", "language": "Python",
+             "description": "A backend service.", "highlights": ["Built the API in Python."],
+             "pushed_at": "2026-01-01T00:00:00Z"},
+        ]
+        data["rules"]["projects_per_cv"] = 1
+        job = {"title": "Backend Intern", "company": "Initech",
+               "jd_skills": {"required": ["JavaScript"], "nice_to_have": []}}
+        self.assertEqual([x["name"] for x in pcv.plan(persona(data), job)["projects"]], ["api"])
+
     def test_projects_per_cv_is_yours_to_set(self):
         data = json.loads(json.dumps(PERSONA))
         data["rules"]["projects_per_cv"] = 1

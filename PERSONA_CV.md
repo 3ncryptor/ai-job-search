@@ -51,6 +51,8 @@ Or press **Build CV** on a lead in the dashboard. The CV:
 1. **Reads the kind of role** from the title and the job's skills.
 2. **Picks your projects** that cover the job's skills best (required skills
    count twice; skills the model read from the posting beat keyword matches).
+   A project you wrote highlights for counts for more than one required
+   skill, so a described project beats a one-line blurb.
 3. **Moves lines up** that name the job's skills, in projects, experience and
    skill groups. Your order stays wherever nothing matches.
 4. **Uses your summary** for that kind of role.
