@@ -276,10 +276,14 @@ class Workspace:
         def names(value) -> list:
             return [str(v) for v in value] if isinstance(value, list) else []
         projects = cv.get("projects") if isinstance(cv.get("projects"), list) else []
+        layout = cv.get("layout") if isinstance(cv.get("layout"), dict) else {}
         return {"files": files, "archetype": cv.get("archetype"), "built": cv.get("built"),
                 "projects": [str(p.get("name")) for p in projects if isinstance(p, dict)],
+                "bullets": cv.get("bullets") if isinstance(cv.get("bullets"), int) else None,
                 "covered": names(match.get("covered")), "missing": names(match.get("missing")),
-                "tailored_by": tailoring.get("by"), "rejected": len(tailoring.get("rejected") or [])}
+                "tailored_by": tailoring.get("by"), "rejected": len(tailoring.get("rejected") or []),
+                "layout_ok": layout.get("ok") if isinstance(layout.get("ok"), bool) else None,
+                "layout_problems": applications.layout_problems(folder)[:6]}
 
     def applications(self) -> list[dict]:
         if not self.tracker.is_file():
@@ -519,7 +523,7 @@ class Workspace:
             self.cv_lock.release()
         entry = self._load_seen()[1].get(key) or {}
         return {"cv": self._cv_info(entry), "pages": report["pages"], "over_page_limit": report["over_page_limit"],
-                "tailoring": report["tailoring"]}
+                "tailoring": report["tailoring"], "layout": report["layout"]}
 
     def apply_lead(self, key: str, confirm_review: bool = False) -> dict:
         with self.lock:

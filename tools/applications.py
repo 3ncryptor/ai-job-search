@@ -114,6 +114,20 @@ def _channel(entry: dict) -> str:
     return "portal" if portal in PORTALS else "online"
 
 
+def layout_problems(folder: Path) -> list:
+    """What the CV in `folder` got wrong in its measured layout (persona_cv.build), or [] when it
+    was fine or wasn't measured (no Typst)."""
+    try:
+        record = json.loads((folder / "cv.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    layout = record.get("layout") if isinstance(record, dict) else None
+    if not isinstance(layout, dict) or layout.get("ok") is not False:
+        return []
+    found = [f"{p.get('where')}: {p.get('why')}" for p in layout.get("problems") or [] if isinstance(p, dict)]
+    return found or ["its layout check failed"]
+
+
 def prepare(key: str, *, state: Path = STATE, tracker: Path = TRACKER, cv_base: Path = persona_cv.OUT,
             root: Path = ROOT, confirm_review: bool = False, today: date | None = None) -> dict:
     """Record one lead as `drafted` and return where to submit it. Raises ValueError to refuse."""
@@ -135,6 +149,9 @@ def prepare(key: str, *, state: Path = STATE, tracker: Path = TRACKER, cv_base: 
     cv = cv_file(entry, cv_base)
     if cv is None:
         raise ValueError("build the CV for this lead first, and look it over")
+    broken = layout_problems(cv.parent)
+    if broken:
+        raise ValueError("this CV breaks the layout rules (" + "; ".join(broken[:3]) + "); rebuild it first")
     today = today or date.today()
     header, rows = read_tracker(tracker)
     company, role = _cell(entry.get("company")), _cell(entry.get("title"))

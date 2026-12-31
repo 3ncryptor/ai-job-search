@@ -75,6 +75,19 @@ class ApplyTests(unittest.TestCase):
             self.prepare()
         self.assertFalse(self.tracker.exists())
 
+    def test_a_cv_that_breaks_the_layout_rules_is_refused(self):
+        self.build_cv()
+        folder = apps.persona_cv.out_dir_for(LEAD, self.cv_base)
+        layout = {"measured": True, "ok": False, "pages": 2,
+                  "problems": [{"where": "pages", "why": "it runs to 2 pages; 1 at most"}]}
+        (folder / "cv.json").write_text(json.dumps({"layout": layout}), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "runs to 2 pages"):
+            self.prepare()
+        self.assertFalse(self.tracker.exists())
+        layout.update(ok=True, problems=[])
+        (folder / "cv.json").write_text(json.dumps({"layout": layout}), encoding="utf-8")
+        self.assertEqual(self.prepare()["recorded"], "added")
+
     def test_a_lead_your_filters_failed_is_refused(self):
         self.save({"lead": {**LEAD, "filter_verdict": "fail", "filter_reasons": ["pay below your floor"]}})
         self.build_cv()

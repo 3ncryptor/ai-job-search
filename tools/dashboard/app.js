@@ -575,12 +575,13 @@ function cvSection(l) {
       (cv.missing.length ? ` It doesn't show: ${cv.missing.join(", ")}.` : "") +
       (cv.tailored_by === "claude" ? " Reworded by Claude, checked against your persona." : "") +
       (cv.rejected ? ` ${cv.rejected} reworded line${cv.rejected === 1 ? " was" : "s were"} refused and yours kept.` : "") }) : null,
+    cv && cv.layout_ok === false ? el("p", { class: "warn-text", text: `It breaks the one-page layout: ${cv.layout_problems.join("; ")}. Rebuild it${tailoring.enabled ? " with Claude" : ""}, or write highlights that fill one line.` }) : null,
     el("div", { class: "d-actions" },
       btn(cv ? "Rebuild CV" : "Build CV", null, () => buildCv(l, false), cv ? null : "primary"),
       tailoring.enabled ? btn("Build with Claude", null, () => buildCv(l, true)) : null,
       open ? el("a", { class: "btn ghost", href: fileHref(open), target: "_blank", rel: "noopener" },
         "Open CV", el("span", { class: "ext", "aria-hidden": "true", text: "↗" })) : null,
-      cv && !applied ? btn("Apply", null, () => applyLead(l, false), "primary") : null,
+      cv && !applied && cv.layout_ok !== false ? btn("Apply", null, () => applyLead(l, false), "primary") : null,
       applied === "drafted" ? btn("I've submitted it", null, () => markApplied(l), "primary") : null,
       applied && applied !== "drafted" ? el("span", { class: "pill", text: cap(applied) }) : null),
     cv && !applied ? el("p", { class: "faint", text: "Apply records it in your tracker and opens the posting. You submit it there yourself; nothing is sent from here." }) : null);

@@ -601,7 +601,8 @@ PERSONA = {
     "contact": {"email": "asha@example.com"},
     "skills": [{"group": "AI", "items": ["Python", "LLM"]}],
     "projects": [{"name": "ragkit", "url": "https://github.com/asha/ragkit", "language": "Python",
-                  "description": "Retrieval toolkit for LLM apps.", "highlights": ["Built it in Python."]}],
+                  "description": "Retrieval toolkit for LLM apps.",
+                  "highlights": ["Built it in Python.", "Wrote its tests.", "Packaged it for PyPI."]}],
     "rules": {"github_user": "asha"},
 }
 
@@ -633,6 +634,8 @@ class PhaseTwoTest(Fixture):
         status, result = self.post("/api/cv/build", {"key": "a"})
         self.assertEqual(status, 200, result)
         self.assertEqual(result["cv"]["projects"], ["ragkit"])
+        self.assertEqual((result["cv"]["bullets"], result["cv"]["layout_ok"], result["cv"]["layout_problems"]),
+                         (3, None, []))  # without Typst only the bullet counts are checked
         html = result["cv"]["files"]["html"]
         self.assertTrue(html.startswith("cv/persona/") and html.endswith("/cv.html"), html)
         alpha = next(row for row in self.get_json("/api/state")["leads"] if row["key"] == "a")
