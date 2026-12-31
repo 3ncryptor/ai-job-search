@@ -47,7 +47,9 @@
   } else if section == "projects" and cv.projects.len() > 0 {
     heading-line("Projects")
     for p in cv.projects {
-      let links = (link(p.url)[(GitHub)],) + if p.demo != "" { (link(p.demo)[(Demo)],) } else { () }
+      // GitHub for a repository, Link for any other https page, nothing for anything else.
+      let code = if p.url.starts-with("https://github.com/") { (link(p.url)[(GitHub)],) } else if p.url.starts-with("https://") { (link(p.url)[(Link)],) } else { () }
+      let links = code + if p.demo.starts-with("https://") { (link(p.demo)[(Demo)],) } else { () }
       row([#strong(p.name) #links.join(" ")], p.dates)
       if p.description != "" { text(size: 9.2pt, style: "italic", p.description) }
       bullets(p.highlights)

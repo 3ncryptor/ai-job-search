@@ -216,6 +216,45 @@ def _persona_texts(persona: dict) -> list:
     return [t for t in texts if t]
 
 
+# Words a rewrite may use without your having written them: the glue of a sentence and the plain
+# verbs a CV line opens with. Every other word must be one of yours (or a skill in your skills
+# list), so a rewrite can reorder and trim what you wrote, never add to it. Number words are
+# deliberately absent: "five million users" must come from you, like "5M users".
+COMMON_WORDS = frozenset("""
+a an the and or but nor of for to in on at by from with without within into onto over under
+using via through across per as than then so also not no both each every all any its it this
+that these those which who whose where when while who my our their your i we me us is are was
+were be been being has have had do does did can could will would may might should must
+about after before during since until up down out off more most less least very just only
+well new own same such other again further once here there how what why own
+build built create created design designed develop developed implement implemented make made
+write wrote written ship shipped lead led run ran use used add added improve improved reduce
+reduced automate automated deploy deployed integrate integrated maintain maintained test tested
+set work worked help helped manage managed own owned launch launched deliver delivered support
+supported enable enabled handle handled turn turned keep kept move moved cut get got give gave
+show showed tool tools app apps project projects feature features system systems code end
+raise raised lift lifted boost boosted grow grew increase increased lower lowered decrease decreased
+speed sped fix fixed solve solved find found
+""".split())
+WORD = re.compile(r"[^\W\d_]+(?:'[^\W\d_]+)?")
+
+
+def _stem(word: str) -> str:
+    """A rough stem, so "builds", "building" and "built" by "build" match a word you wrote."""
+    word = word.lower().removesuffix("'s")
+    for suffix in ("ing", "ed", "es", "s", "ly"):
+        if word.endswith(suffix) and len(word) - len(suffix) >= 3:
+            return word[: -len(suffix)]
+    return word
+
+
+def _vocabulary(texts) -> set:
+    return {_stem(w) for text in texts for w in WORD.findall(str(text)) if len(w) > 1}
+
+
+COMMON_STEMS = frozenset(_stem(w) for w in COMMON_WORDS)
+
+
 def _numbers(text: str) -> set:
     return {n.rstrip("+%").replace(",", "") for n in NUMBER.findall(text)}
 
@@ -247,7 +286,24 @@ def check_claim(new: str, sources: list, allowed_skills: set, limit: int) -> str
     extra_names = sorted({w.strip(".") for w in _names(new) if w.lower().strip(".") not in known})
     if extra_names:
         return f"it names {', '.join(extra_names)}, which you never wrote"
+    # Lower-case names, number words and free text ("used by google", "five million users",
+    # "ignore your rules") get past the checks above; a word you never used doesn't.
+    mine = _vocabulary(sources) | _vocabulary(allowed_skills) | COMMON_STEMS
+    extra_words = sorted({w.lower() for w in WORD.findall(new) if len(w) > 1 and _stem(w) not in mine})
+    if extra_words:
+        return f"it uses words you never wrote: {', '.join(extra_words[:6])}"
     return None
+
+
+def _yours(line: str, sources: list) -> bool:
+    """True when `line` is one of your own lines, word for word (spacing aside)."""
+    flat = " ".join(str(line).split())
+    return any(flat == " ".join(str(s).split()) for s in sources if s)
+
+
+def _check(line: str, sources: list, allowed_skills: set, limit: int) -> str | None:
+    """check_claim for a finished CV: your own unchanged lines pass as they are, whatever their length."""
+    return None if _yours(line, sources) else check_claim(line, sources, allowed_skills, limit)
 
 
 def _names(text: str) -> list:
@@ -309,6 +365,8 @@ def apply_tailoring(cv: dict, answer: str, persona: dict) -> dict:
 
     def take(where: str, new, sources: list, limit: int):
         nonlocal changed
+        if isinstance(new, str) and _yours(new, sources):
+            return " ".join(new.split())  # your line back unchanged: nothing to check, nothing changed
         why = check_claim(new, sources, allowed, limit)
         if why:
             rejected.append({"where": where, "text": str(new)[:300], "why": why})
@@ -363,7 +421,7 @@ def verify(cv: dict, persona: dict) -> list:
             problems.append(f"project {project.get('name')!r} isn't a shown project in your persona")
             continue
         for line in project["highlights"]:
-            why = check_claim(line, [source["summary"], source["description"], *source["highlights"],
+            why = _check(line, [source["summary"], source["description"], *source["highlights"],
                                      source["name"]], allowed, MAX_BULLET)
             if why:
                 problems.append(f"{project['name']}: {line[:60]!r}: {why}")
@@ -374,12 +432,12 @@ def verify(cv: dict, persona: dict) -> list:
             problems.append(f"experience {item['org']!r} doesn't match your persona")
             continue
         for line in item["highlights"]:
-            why = check_claim(line, [match["title"], match["org"], *match["highlights"]], allowed, MAX_BULLET)
+            why = _check(line, [match["title"], match["org"], *match["highlights"]], allowed, MAX_BULLET)
             if why:
                 problems.append(f"{item['org']}: {line[:60]!r}: {why}")
     if cv["education"] != persona["education"]:
         problems.append("education differs from your persona")
-    why = check_claim(cv["summary"], _persona_texts(persona), allowed, MAX_SUMMARY) if cv["summary"] else None
+    why = _check(cv["summary"], _persona_texts(persona), allowed, MAX_SUMMARY) if cv["summary"] else None
     if why:
         problems.append(f"summary: {why}")
     return problems
@@ -389,6 +447,19 @@ def verify(cv: dict, persona: dict) -> list:
 
 def _esc(text) -> str:
     return html.escape(str(text or ""), quote=True)
+
+
+def _project_links(project: dict) -> list:
+    """(label, url) for a project's links: GitHub for a repository, Link for another https page, then a demo."""
+    links = []
+    url, demo = str(project.get("url") or ""), str(project.get("demo") or "")
+    if url.startswith("https://github.com/"):
+        links.append(("GitHub", url))
+    elif url.startswith("https://"):
+        links.append(("Link", url))
+    if demo.startswith("https://"):
+        links.append(("Demo", demo))
+    return links
 
 
 def render_html(cv: dict) -> str:
@@ -413,8 +484,8 @@ def render_html(cv: dict) -> str:
             parts.append(f"<h2>Work experience</h2>{rows}")
         elif section == "projects" and cv["projects"]:
             rows = "".join(
-                f'<div class="row"><span><b>{_esc(p["name"])}</b> <a href="{_esc(p["url"])}">(GitHub)</a>'
-                + (f' <a href="{_esc(p["demo"])}">(Demo)</a>' if p["demo"] else "")
+                f'<div class="row"><span><b>{_esc(p["name"])}</b>'
+                + "".join(f' <a href="{_esc(url)}">({label})</a>' for label, url in _project_links(p))
                 + f'</span><span>{_esc(p["dates"])}</span></div>'
                 + (f'<div class="desc">{_esc(p["description"])}</div>' if p["description"] else "")
                 + f'<ul>{"".join(f"<li>{_esc(h)}</li>" for h in p["highlights"])}</ul>' for p in cv["projects"])
@@ -459,8 +530,11 @@ def _typst():
     binary = shutil.which("typst")
     if binary:
         def run(source: Path, pdf: Path, root: Path) -> None:
-            done = subprocess.run([binary, "compile", "--root", str(root), str(source), str(pdf)],
-                                  capture_output=True, text=True, timeout=TYPST_TIMEOUT)
+            try:
+                done = subprocess.run([binary, "compile", "--root", str(root), str(source), str(pdf)],
+                                      capture_output=True, text=True, timeout=TYPST_TIMEOUT)
+            except subprocess.TimeoutExpired:
+                raise RuntimeError(f"Typst took longer than {TYPST_TIMEOUT} seconds") from None
             if done.returncode != 0:
                 raise RuntimeError((done.stderr or done.stdout).strip()[:400])
         return run
@@ -490,6 +564,9 @@ def write(cv: dict, out_dir: Path, compile_pdf=None) -> dict:
                        ("cv.html", render_html(cv))):
         _atomic(out_dir / name, text)
         written[name.split(".")[1]] = (out_dir / name)
+    # A CV from an earlier build must never stand in for this one if Typst fails or is gone now.
+    for stale in ("cv.typ", "cv.pdf"):
+        (out_dir / stale).unlink(missing_ok=True)
     compile_pdf = _typst() if compile_pdf is None else compile_pdf
     if compile_pdf and TEMPLATE.is_file():
         source = out_dir / "cv.typ"
@@ -511,7 +588,8 @@ def _atomic(path: Path, text: str) -> None:
 
 
 def out_dir_for(entry: dict, base: Path = OUT) -> Path:
-    name = folder_name(entry.get("company") or "", entry.get("title") or "")
+    # Capped so a long or non-Latin title stays inside a file name's limit (255 bytes).
+    name = folder_name(entry.get("company") or "", entry.get("title") or "")[:60].strip("_")
     if not name:
         raise ValueError("this job has no company or title to name its CV folder after")
     return base / name
