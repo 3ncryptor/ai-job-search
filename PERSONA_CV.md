@@ -61,8 +61,11 @@ Or press **Build CV** on a lead in the dashboard. The CV:
 
 Every reworded line is checked before it is used. A line is refused, and yours
 kept, if it states a number, a skill or a name that isn't in what you wrote
-for that project or entry (or, for a skill, in your skills list), uses an em
-dash, or is longer than 240 characters. The refusals are listed in `cv.json`
+for that project or entry (or, for a skill, in your skills list), uses any
+word you never wrote there (beyond sentence glue and a short list of plain
+verbs such as built or improved, so "five million users" or "used by google"
+can't slip in), uses an em dash, or is longer than 240 characters. Your own
+lines, unchanged, always pass. The refusals are listed in `cv.json`
 under `tailoring.rejected`. A finished CV is checked once more as a whole; one
 that fails is never written.
 

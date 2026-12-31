@@ -150,5 +150,5 @@ To get them on your phone, install the free [ntfy](https://ntfy.sh) app, subscri
 topic name only you know, and set `alerts.ntfy_url` to `https://ntfy.sh/<that name>`. A run
 sends one message with up to five jobs: title, company, score and the posting's link.
 Nothing else about you or the job leaves the computer. A send that fails is noted in the
-run's report; those jobs still show on the dashboard and are not sent again.
+run's report; those jobs still show on the dashboard and go out with the next run, for a week.
 
