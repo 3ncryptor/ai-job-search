@@ -268,6 +268,7 @@ To check the code itself, run the test suite with `python3 -m unittest discover 
 | [COMPANY_FEEDS.md](COMPANY_FEEDS.md) | Reading company job boards |
 | [NOTION_STORE.md](NOTION_STORE.md) | Notion as the store |
 | [PERSONA_CV.md](PERSONA_CV.md) | Your persona, one-page CVs per job, and one-tap Apply |
+| [CV_PIPELINE.md](CV_PIPELINE.md) | How a CV gets built, step by step: picking projects, rewording, the claim check and the layout check |
 | [OUTREACH.md](OUTREACH.md) | Cold emails, follow-ups and referral asks, drafts you send yourself |
 | [SHEETS.md](SHEETS.md) | An optional one-way copy to Google Sheets |
 
