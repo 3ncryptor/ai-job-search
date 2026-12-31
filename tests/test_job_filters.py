@@ -158,9 +158,21 @@ class PayTests(unittest.TestCase):
         # A lakh figure said to be monthly stays monthly.
         self.assertEqual(self.facts("", salary="Rs 1 - 2 lakh per month")["period"], "month")
 
+    def test_rescreen_counts_a_new_reason_even_when_the_verdict_stays(self):
+        cfg = config("pay.min_amount=40000", "pay.currency=INR")
+        facts = jf.extract_facts({"title": "AI Intern", "description": "Remote worldwide. Stipend INR 600,000 a year."})
+        entry = {"filter_facts": facts, **jf.evaluate(facts, cfg, TODAY)}
+        entry["filter_reasons"] = ["pay: up to about 49,999 INR a month"]  # as an older version wrote it
+        counts = jf.rescreen({"a": entry}, cfg, TODAY)
+        self.assertEqual((counts["changed"], counts["updated"]), (0, 1))
+        self.assertTrue(any("50,000" in r for r in entry["filter_reasons"]), entry["filter_reasons"])
+
     def test_a_yearly_stipend_at_exactly_your_monthly_floor_passes(self):
         job = {"title": "AI Intern", "description": "Remote, open worldwide. Stipend INR 480,000 a year."}
+        self.assertEqual(jf.extract_facts(job)["pay"]["period"], "year")  # "a year" beats "Stipend" before it
         self.assertEqual(verdict(job, "pay.min_amount=40000", "pay.currency=INR")["filter_verdict"], "pass")
+        under = {**job, "description": "Remote, open worldwide. Stipend INR 470,000 a year."}
+        self.assertEqual(verdict(under, "pay.min_amount=40000", "pay.currency=INR")["filter_verdict"], "fail")
 
     def test_pay_in_my_terms_converts_currency_and_period(self):
         cfg = config("pay.currency=INR", "pay.period=month")

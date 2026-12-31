@@ -580,17 +580,17 @@ def _pay(job: dict, text: str) -> dict | None:
                 low = _amount(match.group("a"), match.group("bm"))  # "$60-80k"
             mult = (match.group("bm") or match.group("am") or "").lower()
             period = None
-            tail = (match.group("tail") or "") + " " + window[-30:]
+            # A period said after the amount ("a year") decides before a word in front of it
+            # ("Stipend"), so "Stipend INR 600,000 a year" stays yearly.
+            scopes = (match.group("tail") or "", window[-30:])
             if mult == "lpa" or code == "lpa":
                 period = "year"
                 if code == "lpa" and not mult and high < 1_000:  # "6 LPA" is six lakh a year
                     low, high = low * 100_000, high * 100_000
             else:
                 # LPA already says per year, so a word after it ("stipend to be confirmed") can't change that.
-                for name, pattern in PERIOD_WORDS:
-                    if re.search(pattern, tail, re.I):
-                        period = name
-                        break
+                period = next((name for scope in scopes for name, pattern in PERIOD_WORDS
+                               if re.search(pattern, scope, re.I)), None)
             if period is None:
                 if needs_context:
                     continue
@@ -989,7 +989,8 @@ def _load_jobs(path: Path) -> list:
 def rescreen(seen: dict, config: dict, today: date | None = None) -> dict:
     """Re-apply filters to stored entries that carry facts. Mutates `seen`."""
     counts = {verdict: 0 for verdict in VERDICTS}
-    counts["changed"] = 0
+    counts["changed"] = 0  # a verdict that moved
+    counts["updated"] = 0  # any stored result that moved, a reason's wording included
     counts["without_facts"] = 0
     for entry in seen.values():
         if not isinstance(entry, dict):
@@ -1003,6 +1004,8 @@ def rescreen(seen: dict, config: dict, today: date | None = None) -> dict:
         result = evaluate(facts, config, today)
         if entry.get("filter_verdict") != result["filter_verdict"]:
             counts["changed"] += 1
+        if any(entry.get(k) != v for k, v in result.items()):
+            counts["updated"] += 1
         entry.update(result)
         counts[result["filter_verdict"]] += 1
     return counts
@@ -1062,9 +1065,9 @@ def main(argv=None) -> int:
         from rank_state import load_state, save_state  # same folder; kept local so check/show need no state
         doc, seen = load_state(args.state)
         counts = rescreen(seen, config, args.today)
-        if args.write and counts["changed"]:
+        if args.write and counts["updated"]:
             save_state(args.state, doc)
-        print(json.dumps({"written": bool(args.write and counts["changed"]), **counts}))
+        print(json.dumps({"written": bool(args.write and counts["updated"]), **counts}))
         return 0
     except ValueError as exc:
         print(f"job_filters: {exc}", file=sys.stderr)

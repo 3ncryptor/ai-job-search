@@ -583,7 +583,7 @@ class Workspace:
             if self.state.is_file():
                 doc, seen = self._load_seen()
                 counts = job_filters.rescreen(seen, merged)
-                if counts.get("changed"):
+                if counts.get("updated"):  # a reason's new wording is saved too, not only a new verdict
                     save_state(self.state, doc)
         self._forget_notion()
         return {"saved": True, "rescreen": counts}
