@@ -204,6 +204,16 @@ def _list_of(value, allowed, name, errors):
             errors.append(f"{name} has unknown value(s) {bad}; allowed: {list(allowed)}")
 
 
+def _no_country_codes(names, label: str, errors: list) -> None:
+    """Postings name countries in words, so a two-letter code ("IN") would never match one;
+    say so rather than let every remote job fail as limited to another country. US and UK,
+    which postings do use, are understood."""
+    for name in names if isinstance(names, list) else []:
+        if isinstance(name, str) and len(name.strip().strip(".")) == 2 and canonical_country(name) == \
+                re.sub(r"\s+", " ", name.strip().strip(".").lower()):
+            errors.append(f"{label}: {name!r} looks like a country code; write the country's name, such as India")
+
+
 def validate(config: dict) -> list[str]:
     errors: list[str] = []
     region = config.get("region", {})
@@ -212,12 +222,14 @@ def validate(config: dict) -> list[str]:
     elif region.get("mode") == "in_my_countries" and not region.get("countries"):
         errors.append("region.mode 'in_my_countries' needs at least one country in region.countries")
     _list_of(region.get("countries"), None, "region.countries", errors)
+    _no_country_codes(region.get("countries"), "region.countries", errors)
     if not isinstance(region.get("allow_region_locked"), bool):
         errors.append("region.allow_region_locked must be true or false")
     workplace = config.get("workplace", {})
     _list_of(workplace.get("allow"), ("remote", "hybrid", "onsite"), "workplace.allow", errors)
     _list_of(workplace.get("onsite_cities"), None, "workplace.onsite_cities", errors)
     _list_of(workplace.get("onsite_countries"), None, "workplace.onsite_countries", errors)
+    _no_country_codes(workplace.get("onsite_countries"), "workplace.onsite_countries", errors)
     cities = workplace.get("city_countries")
     if not isinstance(cities, dict) or not all(
             isinstance(k, str) and k.strip() and isinstance(v, str) and v.strip() for k, v in cities.items()):
@@ -724,7 +736,8 @@ def _convert(amount: float, cur: str, to: str, rates: dict) -> float | None:
     return amount * upper[cur.upper()] / upper[to.upper()]
 
 
-PERIOD_IN_HOURS = {"hour": 1, "day": 8, "week": 40, "month": 173.33, "year": 2080}
+# A month is exactly a twelfth of a working year, so 480,000 a year is 40,000 a month, not 39,999.
+PERIOD_IN_HOURS = {"hour": 1, "day": 8, "week": 40, "month": 2080 / 12, "year": 2080}
 
 
 def _to_period(amount: float, src: str, dst: str) -> float:

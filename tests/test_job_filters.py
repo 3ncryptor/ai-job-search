@@ -47,6 +47,11 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(cfg["pay"]["min_amount"], 50000)
         self.assertIs(cfg["region"]["allow_region_locked"], True)
 
+    def test_a_country_code_is_refused_with_the_fix(self):
+        with self.assertRaisesRegex(ValueError, "'IN' looks like a country code"):
+            config('region.countries=["IN"]')
+        self.assertEqual(jf.validate(config('region.countries=["US", "UK", "India"]')), [])
+
     def test_unknown_or_invalid_settings_are_refused(self):
         with self.assertRaisesRegex(ValueError, "unknown filter setting"):
             config("pay.floor=10")
@@ -153,13 +158,17 @@ class PayTests(unittest.TestCase):
         # A lakh figure said to be monthly stays monthly.
         self.assertEqual(self.facts("", salary="Rs 1 - 2 lakh per month")["period"], "month")
 
+    def test_a_yearly_stipend_at_exactly_your_monthly_floor_passes(self):
+        job = {"title": "AI Intern", "description": "Remote, open worldwide. Stipend INR 480,000 a year."}
+        self.assertEqual(verdict(job, "pay.min_amount=40000", "pay.currency=INR")["filter_verdict"], "pass")
+
     def test_pay_in_my_terms_converts_currency_and_period(self):
         cfg = config("pay.currency=INR", "pay.period=month")
         usd_hour = self.facts("Stipend $20 per hour")
         mine = jf.pay_in_my_terms(usd_hour, cfg)
         self.assertEqual((mine["currency"], mine["period"]), ("INR", "month"))
-        # 20 USD an hour, 173.33 hours a month, 1 USD = 1 / 0.012 INR with the default rates.
-        self.assertEqual(mine["max"], round(20 * 173.33 / 0.012))
+        # 20 USD an hour, 2080 / 12 hours a month, 1 USD = 1 / 0.012 INR with the default rates.
+        self.assertEqual(mine["max"], round(20 * 2080 / 12 / 0.012))
         same = jf.pay_in_my_terms(self.facts("Stipend ₹40,000 - ₹60,000 per month"), cfg)
         self.assertEqual((same["min"], same["max"]), (40000, 60000))
         self.assertIsNone(jf.pay_in_my_terms(None, cfg))
