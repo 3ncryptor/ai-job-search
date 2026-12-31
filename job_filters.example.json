@@ -27,6 +27,7 @@
     "period": "month",
     "keep_unlisted": true,
     "floors_by_country": {},
+    "quality_exception_at": null,
     "rates_to_usd": {
       "USD": 1.0,
       "EUR": 1.08,
@@ -49,7 +50,8 @@
   },
   "company": {
     "yc_only": false,
-    "stages": []
+    "stages": [],
+    "tiers": {}
   },
   "skills": {
     "keywords": [],

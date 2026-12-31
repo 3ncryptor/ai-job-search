@@ -197,6 +197,59 @@ class PayTests(unittest.TestCase):
         self.assertIn("pay: pay listed without a period", held["filter_reasons"])
 
 
+class CompanyQualityTests(unittest.TestCase):
+    LOW = {"title": "ML Intern", "company": "Google", "location": "Remote, worldwide",
+           "description": "Remote worldwide. Stipend INR 20,000 per month."}
+
+    def cfg(self, *extra):
+        return config("pay.currency=INR", "pay.min_amount=40000", *extra)
+
+    def test_quality_comes_from_your_tier_then_the_stage_and_yc(self):
+        cfg = self.cfg()
+        cfg["company"]["tiers"] = {"Google LLC": "strong", "google": "top"}
+        self.assertEqual(jf.company_quality({"company": "Google"}, cfg)[0], 90)
+        self.assertEqual(jf.company_quality({"company": "Acme", "stage": "series_a", "yc": True}, cfg)[0], 65)
+        self.assertEqual(jf.company_quality({"company": "Acme", "yc": True}, cfg)[0], 55)
+        self.assertIsNone(jf.company_quality({"company": "Acme"}, cfg)[0])
+
+    def test_below_the_floor_fails_unless_the_exception_is_on(self):
+        self.assertEqual(jf.screen(self.LOW, self.cfg(), TODAY)["filter_verdict"], "fail")
+        cfg = self.cfg("pay.quality_exception_at=80")
+        cfg["company"]["tiers"] = {"Google": "top"}
+        result = jf.screen(self.LOW, cfg, TODAY)
+        self.assertEqual(result["filter_verdict"], "review")  # held for you, never passed
+        self.assertTrue(any("company quality is 90" in r for r in result["filter_reasons"]))
+
+    def test_a_weak_or_unknown_company_below_the_floor_still_fails(self):
+        cfg = self.cfg("pay.quality_exception_at=80")
+        self.assertEqual(jf.screen(self.LOW, cfg, TODAY)["filter_verdict"], "fail")
+        cfg["company"]["tiers"] = {"Google": "weak"}
+        self.assertEqual(jf.screen(self.LOW, cfg, TODAY)["filter_verdict"], "fail")
+
+    def test_another_failed_filter_still_fails_the_job(self):
+        cfg = self.cfg("pay.quality_exception_at=80", "role.types=full_time")
+        cfg["company"]["tiers"] = {"Google": "top"}
+        self.assertEqual(jf.screen(self.LOW, cfg, TODAY)["filter_verdict"], "fail")
+
+    def test_rescreen_uses_the_entrys_company_for_facts_stored_before_it(self):
+        entry = {"company": "Google", **jf.screen(self.LOW, self.cfg(), TODAY)}
+        entry["filter_facts"].pop("company")
+        cfg = self.cfg("pay.quality_exception_at=80")
+        cfg["company"]["tiers"] = {"Google": "top"}
+        jf.rescreen({"k": entry}, cfg, TODAY)
+        self.assertEqual(entry["filter_verdict"], "review")
+        self.assertNotIn("company", entry["filter_facts"])  # the stored facts are left as they were
+
+    def test_bad_tiers_and_thresholds_are_refused(self):
+        with self.assertRaisesRegex(ValueError, "quality_exception_at"):
+            config("pay.quality_exception_at=101")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "job_filters.json"
+            path.write_text(json.dumps({"company": {"tiers": {"Google": "legendary"}}}), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "company.tiers"):
+                jf.load_config(path)
+
+
 class OtherFilterTests(unittest.TestCase):
     def test_timezone_overlap(self):
         job = {"title": "Dev", "location": "Remote (worldwide)", "description": "Core hours in EST."}

@@ -53,6 +53,14 @@ VERDICTS = ("pass", "review", "fail")
 REGION_MODES = ("open_to_me", "in_my_countries", "anywhere")
 ROLE_TYPES = ("internship", "freelance", "contract", "part_time", "full_time")
 STAGES = ("pre_seed", "seed", "series_a", "series_b", "series_c", "growth", "public")
+TIERS = ("top", "strong", "known", "weak")
+# Company quality, 0-100: your tier when you gave one, else the stage the posting
+# states, plus a bonus for YC backing. A rough guide for weighing a company
+# against its pay, never a verdict on its own.
+TIER_SCORES = {"top": 90, "strong": 75, "known": 55, "weak": 25}
+STAGE_SCORES = {"pre_seed": 30, "seed": 40, "series_a": 50, "series_b": 60, "series_c": 65, "growth": 70,
+                "public": 70}
+YC_BONUS = 15
 APPLY_METHODS = ("form", "email")
 PERIODS = ("hour", "day", "week", "month", "year")
 FILTER_NAMES = ("region", "workplace", "timezone", "pay", "role", "company", "skills", "posting", "apply")
@@ -92,6 +100,10 @@ DEFAULTS = {
         # A different floor for postings in a country, such as {"India": 30000},
         # in the same currency and period; min_amount covers every other posting.
         "floors_by_country": {},
+        # Hold a job for review instead of failing it on pay when its company rates at least this
+        # on company quality (0-100, see company_quality), so a strong name isn't lost to the floor
+        # alone. null: the floor always decides.
+        "quality_exception_at": None,
         # Value of one unit of each currency in US dollars. Approximate: edit
         # them to today's rates. Conversion between any two goes through USD.
         "rates_to_usd": {
@@ -107,6 +119,9 @@ DEFAULTS = {
     "company": {
         "yc_only": False,
         "stages": [],
+        # Your own rating of companies you know, by name: "top", "strong", "known" or "weak".
+        # It beats what the posting says about stage or YC backing (company_quality).
+        "tiers": {},
     },
     "skills": {
         "keywords": [],
@@ -256,6 +271,14 @@ def validate(config: dict) -> list[str]:
     if not isinstance(company.get("yc_only"), bool):
         errors.append("company.yc_only must be true or false")
     _list_of(company.get("stages"), STAGES, "company.stages", errors)
+    tiers = company.get("tiers")
+    if not isinstance(tiers, dict) or not all(isinstance(k, str) and k.strip() and v in TIERS
+                                              for k, v in tiers.items()):
+        errors.append(f'company.tiers must map company names to one of {list(TIERS)}, like {{"Google": "top"}}')
+    exception = pay.get("quality_exception_at")
+    if exception is not None and (isinstance(exception, bool) or not isinstance(exception, (int, float))
+                                  or not 0 <= exception <= 100):
+        errors.append("pay.quality_exception_at must be a number from 0 to 100, or null")
     skills = config.get("skills", {})
     _list_of(skills.get("keywords"), None, "skills.keywords", errors)
     _num_or_none(skills.get("min_matches"), "skills.min_matches", errors)
@@ -660,6 +683,7 @@ def extract_facts(job: dict) -> dict:
         "workplace": kind,
         "remote_scope": scope,
         "location": _text(job.get("location")) or None,
+        "company": _text(job.get("company")) or None,
         "pay": _pay(job, text),
         "utc_offsets": _offsets(full),
         "role_type": _role_type(job, text),
@@ -738,6 +762,26 @@ def _overlap(job_offset: float, config: dict) -> float:
     for k in (-24, 0, 24):
         best = max(best, min(end, je + k) - max(start, js + k))
     return max(0.0, best)
+
+
+def _company_key(name) -> str:
+    return " ".join(re.sub(r"[^\w\s]", " ", str(name or "").lower()).split())
+
+
+def company_quality(facts: dict, config: dict) -> tuple[int | None, str]:
+    """(0-100 or None when nothing is known, why) for the posting's company."""
+    tiers = {_company_key(k): v for k, v in config["company"].get("tiers", {}).items()}
+    name = facts.get("company")
+    tier = tiers.get(_company_key(name)) if name else None
+    if tier:
+        return TIER_SCORES[tier], f"you rate {name} {tier}"
+    stage, yc = facts.get("stage"), facts.get("yc")
+    if stage in STAGE_SCORES:
+        score = min(100, STAGE_SCORES[stage] + (YC_BONUS if yc else 0))
+        return score, stage.replace("_", " ") + (", YC-backed" if yc else "")
+    if yc:
+        return STAGE_SCORES["seed"] + YC_BONUS, "YC-backed"
+    return None, "nothing known about the company"
 
 
 def evaluate(facts: dict, config: dict, today: date | None = None) -> dict:
@@ -822,9 +866,15 @@ def evaluate(facts: dict, config: dict, today: date | None = None) -> dict:
                 top = _to_period(top, pay["period"], pay_cfg["period"])
                 ok = top >= floor
                 where = f" for {floor_place}" if floor_place else ""
-                checks.append(("pay", "pass" if ok else "fail",
-                               f"up to about {round(top):,} {pay_cfg['currency']} a {pay_cfg['period']}"
-                               f" (your floor{where} is {floor:,})"))
+                reason = (f"up to about {round(top):,} {pay_cfg['currency']} a {pay_cfg['period']}"
+                          f" (your floor{where} is {floor:,})")
+                quality, why = company_quality(facts, config)
+                exception = pay_cfg.get("quality_exception_at")
+                if not ok and exception is not None and quality is not None and quality >= exception:
+                    # Held, never passed: a strong company below your floor is yours to weigh.
+                    checks.append(("pay", "hold", f"{reason}, but company quality is {quality} ({why})"))
+                else:
+                    checks.append(("pay", "pass" if ok else "fail", reason))
 
     role = config["role"]
     if role["types"]:
@@ -885,12 +935,12 @@ def evaluate(facts: dict, config: dict, today: date | None = None) -> dict:
     hold = set(config["review_when_unknown"])
     if any(result == "fail" for _, result, _ in checks):
         verdict = "fail"
-    elif any(result == "unknown" and name in hold for name, result, _ in checks):
+    elif any((result == "unknown" and name in hold) or result == "hold" for name, result, _ in checks):
         verdict = "review"
     else:
         verdict = "pass"
     reasons = [f"{name}: {reason}" for name, result, reason in checks
-               if result == "fail" or (result == "unknown" and (verdict != "pass" or name in hold))]
+               if result in ("fail", "hold") or (result == "unknown" and (verdict != "pass" or name in hold))]
     if verdict == "pass":
         reasons = [f"{name}: {reason}" for name, result, reason in checks if result == "pass"][:4]
     return {"filter_verdict": verdict, "remote_label": label, "filter_reasons": reasons}
@@ -935,6 +985,8 @@ def rescreen(seen: dict, config: dict, today: date | None = None) -> dict:
         if not isinstance(facts, dict):
             counts["without_facts"] += 1
             continue
+        if "company" not in facts:  # stored before facts carried the company
+            facts = {**facts, "company": entry.get("company") if isinstance(entry.get("company"), str) else None}
         result = evaluate(facts, config, today)
         if entry.get("filter_verdict") != result["filter_verdict"]:
             counts["changed"] += 1

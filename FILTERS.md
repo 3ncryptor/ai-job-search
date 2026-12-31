@@ -52,16 +52,29 @@ python3 tools/job_filters.py rescreen --write
 | `pay.currency` | Your home currency; posted pay in any listed currency is converted to it | `USD` |
 | `pay.period` | `hour`, `day`, `week`, `month` or `year` | `month` |
 | `pay.floors_by_country` | A different floor for postings in a country, in the same currency and period, such as `{"India": 30000}`. A posting counts as in a country when its location or remote limit names it; `pay.min_amount` covers the rest. A posting naming several gets the lowest of their floors | `{}` |
+| `pay.quality_exception_at` | Company quality (0 to 100, below) at which a job under your floor is held for review instead of failed, so a strong company isn't lost to the floor alone. It is never passed: you weigh it | `null` (off) |
 | `pay.keep_unlisted` | Let postings that list no pay pass. `false` filters them out, or holds them for review if `"pay"` is in `review_when_unknown` | `true` |
 | `pay.rates_to_usd` | Value of one unit of each currency in US dollars. Approximate; edit them to today's rates | a short table |
 | `role.types` | Any of `internship`, `freelance`, `contract`, `part_time`, `full_time` | `[]` (any) |
 | `role.min_duration_months`, `role.max_duration_months` | Internship or contract length | `null` (off) |
 | `company.yc_only` | Only Y Combinator companies | `false` |
 | `company.stages` | Any of `pre_seed`, `seed`, `series_a`, `series_b`, `series_c`, `growth`, `public` | `[]` (any) |
+| `company.tiers` | Your own rating of companies you know, by name: `top`, `strong`, `known` or `weak`, such as `{"Google": "top"}` | `{}` |
 | `skills.keywords`, `skills.min_matches` | Your skills, and how many a posting must mention | `[]`, `0` (off) |
 | `posting.max_age_days` | Drop postings older than this | `null` (off) |
 | `apply.methods` | `form`, `email` or both | `[]` (any) |
 | `review_when_unknown` | Filters whose "not stated" holds a job for review instead of letting it through | `["region"]` |
+
+## Company quality against pay
+
+Each job's company gets a rough quality score from 0 to 100: your `company.tiers`
+rating when you gave one (top 90, strong 75, known 55, weak 25), otherwise the
+stage the posting states (pre-seed 30 up to growth or public 70) plus 15 for YC
+backing, and no score when nothing is known. The dashboard shows it on each lead
+and can sort by it. With `pay.quality_exception_at` set, a job below your floor
+from a company at or above that score is held for review with the reason, so
+₹20k at a company you rate `top` reaches you to weigh, while ₹20k at an unknown
+one still fails. It never turns a failed job into a pass.
 
 ## How a posting is read
 
