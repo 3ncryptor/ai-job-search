@@ -226,6 +226,7 @@ This prints a cron line and a macOS launchd file, and installs nothing. Add the 
 - **Your phone.** With Tailscale on your laptop and phone, run `tailscale serve --bg 8765`, open the address it prints on your phone and add it to the home screen. [DASHBOARD.md](DASHBOARD.md) has the details.
 - **The Claude steps.** Switch on web search, reading or ranking on the dashboard's Search page. They run through Claude Code on your own plan. [PIPELINE.md](PIPELINE.md) covers the caps.
 - **Notion.** Set `NOTION_TOKEN`, then follow [NOTION_STORE.md](NOTION_STORE.md) to create the database and switch on the sync.
+- **One-page CVs.** Run `python3 tools/persona.py init`, fill `persona.json` with your own facts, then `python3 tools/persona.py github --user <your GitHub name> --write` to bring in your public projects. Each lead's **Build CV** then works ([PERSONA_CV.md](PERSONA_CV.md)).
 - **The CV side.** Open Claude Code in the folder and run `/setup` to build your profile. After that, `/apply` writes a tailored CV and cover letter. The [framework guide](FRAMEWORK.md#quick-start) walks through it.
 
 </details>
