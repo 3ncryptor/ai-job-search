@@ -340,7 +340,7 @@ class WiringTests(unittest.TestCase):
             self.assertIn("filter_facts", entry)
             self.assertIn(entry["remote_label"], jf.REMOTE_LABELS)
         args = argparse.Namespace(state=self.state, tracker=self.tracker, all=False, focus=None, limit=10,
-                                  include_filtered=False)
+                                  include_filtered=False, today=date.today())
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             rank_state.cmd_candidates(args)

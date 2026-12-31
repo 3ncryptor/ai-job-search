@@ -18,6 +18,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 import pipeline as pl  # noqa: E402
+from tests._state_repo import make_state_repo  # noqa: E402
 
 TODAY = date(2026, 12, 22)
 
@@ -51,7 +52,11 @@ class Workspace:
 
     def __init__(self, settings=None, filters=None, profile=None, watchlist=None):
         self.tmp = tempfile.TemporaryDirectory()
-        self.root = Path(self.tmp.name)
+        # rank_state.py writes only inside the job_scraper/ of its own repo, so the
+        # ranking step runs a copy of it that lives in this workspace.
+        self.root = make_state_repo(self.tmp.name)
+        self._rank_state = mock.patch.object(pl, "RANK_STATE", self.root / "tools" / "rank_state.py")
+        self._rank_state.start()
         self.paths = pl.Paths(
             settings=self.root / "pipeline_settings.json", filters=self.root / "job_filters.json",
             fit_profile=self.root / "fit_profile.json", watchlist=self.root / "job_watchlist.json",
@@ -74,6 +79,7 @@ class Workspace:
         return json.loads(self.paths.state.read_text(encoding="utf-8"))["seen"]
 
     def close(self):
+        self._rank_state.stop()
         self.tmp.cleanup()
 
 

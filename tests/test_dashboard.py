@@ -620,6 +620,7 @@ class RankHonoursDashboardDecisions(unittest.TestCase):
         import argparse
         import contextlib
         import io
+        from datetime import date
         with TemporaryDirectory() as tmp:
             state = Path(tmp) / "seen_jobs.json"
             state.write_text(json.dumps({"seen": {
@@ -629,7 +630,7 @@ class RankHonoursDashboardDecisions(unittest.TestCase):
                 "failed": lead("Failed", fit="high", filter_verdict="fail"),
             }}), encoding="utf-8")
             args = argparse.Namespace(state=state, tracker=Path(tmp) / "none.csv", all=False, focus=None,
-                                      limit=10, include_filtered=False)
+                                      limit=10, include_filtered=False, today=date.today())
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
                 rank_state.cmd_candidates(args)

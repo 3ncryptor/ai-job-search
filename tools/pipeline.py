@@ -148,6 +148,9 @@ DEFAULT_SETTINGS = {
 
 
 LOCK = ROOT / "job_scraper" / "pipeline.lock"
+# /rank's own write-back. It writes only inside the job_scraper/ of the repo it sits in,
+# so the ranking step can store scores only in this repo's seen_jobs.json.
+RANK_STATE = Path(__file__).resolve().parent / "rank_state.py"
 
 
 class Busy(Exception):
@@ -652,7 +655,7 @@ def _rank(paths, settings, profile, added, descriptions, rank_model, today) -> t
         path.write_text(json.dumps(results), encoding="utf-8")
         # /rank's own write-back, so a job ranked here is stored exactly as /rank stores it.
         try:
-            done = subprocess.run([sys.executable, str(Path(__file__).resolve().parent / "rank_state.py"), "apply",
+            done = subprocess.run([sys.executable, str(RANK_STATE), "apply",
                                    "--results", str(path), "--state", str(paths.state), "--tracker",
                                    str(paths.tracker), "--today", today.isoformat()],
                                   capture_output=True, text=True, encoding="utf-8", timeout=120)
