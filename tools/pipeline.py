@@ -495,6 +495,9 @@ def _entry(hit: dict, today: date, profile, bands) -> dict:
 
 # --------------------------------------------------------------------------- the run
 
+WINDOWS_LOCK_OFFSET = 1 << 20  # a byte no pid reaches; Windows lets a lock sit past the end of a file
+
+
 class RunLock:
     """An OS lock on a file, held for the whole run and freed by the OS if the run dies.
 
@@ -511,7 +514,11 @@ class RunLock:
         self._fh = open(self.path, "a+", encoding="utf-8")
         try:
             if os.name == "nt":
+                # Windows locks are mandatory byte ranges, so lock one byte far past the pid we
+                # write below: locking where the file pointer happens to be ("a+" opens at the end)
+                # made our own truncate and write fail with "Permission denied".
                 import msvcrt
+                self._fh.seek(WINDOWS_LOCK_OFFSET)
                 msvcrt.locking(self._fh.fileno(), msvcrt.LK_NBLCK, 1)
             else:
                 import fcntl
@@ -519,10 +526,14 @@ class RunLock:
         except OSError:
             self._fh.close()
             raise Busy(f"another run is already running (lock: {self.path})") from None
-        self._fh.seek(0)
-        self._fh.truncate()
-        self._fh.write(str(os.getpid()))
-        self._fh.flush()
+        try:
+            self._fh.seek(0)
+            self._fh.truncate()
+            self._fh.write(str(os.getpid()))
+            self._fh.flush()
+        except OSError:
+            self._fh.close()
+            raise
         return self
 
     def __exit__(self, *exc):

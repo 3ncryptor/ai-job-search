@@ -170,7 +170,8 @@ class PortalArgsTests(unittest.TestCase):
     def test_flags_are_built_from_the_allowed_keys_only(self):
         argv = pl.portal_argv(Path("/r/.agents/skills"), "himalayas-search", "search",
                               {"location": "IN", "type": "Intern", "worldwide": True}, query="ml", jobage=14, limit=20)
-        self.assertEqual(argv[:4], ["bun", "run", "/r/.agents/skills/himalayas-search/cli/src/cli.ts", "search"])
+        cli = str(Path("/r/.agents/skills") / "himalayas-search" / "cli" / "src" / "cli.ts")  # backslashes on Windows
+        self.assertEqual(argv[:4], ["bun", "run", cli, "search"])
         self.assertIn("--worldwide", argv)
         self.assertEqual(argv[argv.index("--location") + 1], "IN")
         self.assertEqual(argv[argv.index("--query") + 1], "ml")
@@ -550,6 +551,7 @@ class ScheduleTests(unittest.TestCase):
         self.assertIn("<integer>21600</integer>", text)
         self.assertIn("tools/pipeline.py run", text)
 
+    @unittest.skipIf(os.name == "nt", "cron and launchd are for macOS and Linux; Windows paths aren't POSIX")
     def test_paths_are_escaped_and_only_even_intervals_are_offered(self):
         with mock.patch.object(pl, "ROOT", Path("/Users/me/R&D <x>/ai job search")):
             text = pl.schedule_text(6)
