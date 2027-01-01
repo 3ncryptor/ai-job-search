@@ -37,5 +37,6 @@
     "command": ["claude", "-p", "--output-format", "text", "--max-turns", "1"]
   },
   "outreach": {"follow_up_after_days": 7, "max_follow_ups": 1, "daily_cap": 10, "referral_apply_anyway_days": 3},
-  "alerts": {"enabled": false, "min_score": 75, "ntfy_url": ""}
+  "alerts": {"enabled": false, "min_score": 75, "ntfy_url": ""},
+  "worker": {"poll_minutes": 15, "pipeline_every_hours": 24, "max_memory_mb": 256}
 }

@@ -1,0 +1,4 @@
+# Made by tools/vercel_build.py from tools/ on every deploy; never edit or commit them.
+api/_lib/
+public/
+.vercel/

@@ -148,7 +148,11 @@ async function api(path, body) {
   };
   const res = await fetch(path, opts);
   const json = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(json.error || `request failed (${res.status})`);
+  if (!res.ok) {
+    const err = new Error(json.error || `request failed (${res.status})`);
+    err.status = res.status;
+    throw err;
+  }
   return json;
 }
 
@@ -156,10 +160,32 @@ async function load(fresh) {
   try {
     data = await api(fresh ? "/api/state?fresh=1" : "/api/state");
   } catch (err) {
+    if (err.status === 401) return signIn();
     main.replaceChildren(empty("fail", "Couldn't read your files", err.message));
     return;
   }
   render();
+}
+
+// The hosted dashboard (tools/hosted.py) asks for its password first; on your laptop it never does.
+function signIn(message) {
+  const input = el("input", { type: "password", class: "input", autocomplete: "current-password",
+    "aria-label": "Password", placeholder: "Password" });
+  const form = el("form", { class: "signin" },
+    el("h2", { class: "d-title", text: "Sign in to your job search" }),
+    message ? el("p", { class: "warn-text", text: message }) : null,
+    input, el("button", { type: "submit", class: "btn primary", text: "Sign in" }));
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    try {
+      await api("/api/login", { password: input.value });
+    } catch (err) {
+      return signIn(err.message);
+    }
+    load();
+  });
+  main.replaceChildren(el("div", { class: "body" }, form));
+  input.focus();
 }
 
 // ---------- shared pieces ----------
@@ -557,7 +583,39 @@ const ARCHETYPE_LABEL = {
   security: "a security", general: "a general",
 };
 
+// Hosted, the slow work runs on your worker: a button queues it on the lead's Notion row, and
+// the worker answers at its next check (make now, on the machine it runs on, answers at once).
+const WORK = [["Build CV", "Build CV"], ["Draft cold email", "Draft cold email"], ["Ask for a referral", "Ask for a referral"]];
+
+function hostedWork(l) {
+  const waiting = l.request_status === "queued" || l.request_status === "running";
+  const said = l.request ? `${l.request}: ${l.request_status || "queued"}` : null;
+  return el("section", { class: "d-sec" }, el("h3", { text: "CV and outreach" }),
+    said ? el("p", { class: l.request_status === "failed" ? "warn-text" : "muted", text: said }) : null,
+    l.request_result ? el("pre", { class: "msg-body", text: l.request_result }) : null,
+    el("div", { class: "d-actions" },
+      WORK.map(([request, label]) => btn(label, null, () => queueWork(l, request), null)).map((b) => { if (waiting) b.disabled = true; return b; }),
+      l.cv_file ? el("a", { class: "btn ghost", href: safeUrl(l.cv_file), target: "_blank", rel: "noopener noreferrer" },
+        "Open CV", el("span", { class: "ext", "aria-hidden": "true", text: "↗" })) : null),
+    el("p", { class: "faint", text: "Your worker picks this up at its next check. Drafts stay drafts: nothing is sent or applied to." }));
+}
+
+function queueWork(l, request) {
+  let note = "";
+  if (request === "Ask for a referral") {
+    const asked = window.prompt(`Someone you know at ${l.company || "the company"}? Type their name, or leave it blank for Claude to find the best person.`);
+    if (asked === null) return null;
+    note = asked.trim();
+  }
+  return guarded("Queuing it for your worker…", async () => {
+    await api("/api/queue", { key: l.key, request, note });
+    await load();
+    toast(`${request} is queued. Your worker runs it at its next check.`);
+  });
+}
+
 function cvSection(l) {
+  if (data.hosted) return hostedWork(l);
   const cv = l.cv;
   const persona = data.persona || {};
   if (!persona.exists) {
@@ -591,7 +649,7 @@ function cvSection(l) {
 // Claude drafts a cold email (it finds the address on the company's own pages) or a referral ask
 // to someone you name. The draft lands on the Outreach page; nothing is sent from here.
 function reachSection(l) {
-  if (l.filter_verdict === "fail") return null;
+  if (data.hosted || l.filter_verdict === "fail") return null;
   const cfg = (data.pipeline || {}).config || {};
   const search = (cfg.web_search || {}).enabled, tailoring = (cfg.tailoring || {}).enabled;
   const mine = (((data.outreach || {}).items) || []).filter((m) => m.job_key === l.key && m.status !== "closed");
@@ -1153,6 +1211,11 @@ function searchForm(config) {
       ["outreach.daily_cap", "First emails you can mark sent in a day", "number"],
       ["outreach.referral_apply_anyway_days", "Say to apply anyway when a referral ask has this many days left", "number"],
     ]],
+    ["Background worker", [
+      ["worker.poll_minutes", "Check Notion for queued CVs and drafts every this many minutes", "number"],
+      ["worker.pipeline_every_hours", "Run the search every this many hours", "number"],
+      ["worker.max_memory_mb", "Restart the worker past this much memory (MB)", "number"],
+    ]],
     ["Alerts", [
       ["alerts.enabled", "Alert me to strong matches after each run", "bool",
         "A job that passes your filters with a fit score or rank of at least the number below"],
@@ -1430,7 +1493,7 @@ function renderSide() {
     el("div", { class: "ws" }, el("span", { class: "ws-mark", "aria-hidden": "true", text: "J" }), el("span", { text: "Job search" })),
     el("button", { type: "button", class: "jump", onclick: openPalette }, icon("search"), el("span", { text: "Jump to…" }), kbd(`${MOD} K`)),
     el("nav", { class: "nav", "aria-label": "Sections" },
-      NAV.map(([view, label, ic]) => el("a", {
+      NAV.filter(([view]) => !data || !data.hosted || view === "leads").map(([view, label, ic]) => el("a", {
         class: "nav-item", href: "#" + view,
         "aria-current": ui.view === view && view !== "leads" ? "page" : null,
       }, icon(ic), el("span", { text: label }), counts[view] != null ? el("span", { class: "count", text: String(counts[view]) }) : null)),
@@ -1439,13 +1502,13 @@ function renderSide() {
         class: "nav-item sub", href: `#leads/${key}`,
         "aria-current": ui.view === "leads" && ui.sub === key ? "page" : null,
       }, st(kind, label), el("span", { text: label }), el("span", { class: "count", text: String(leadCount(buckets)) }))),
-      el("div", { class: "nav-label", text: "Settings" }),
-      SETTINGS_NAV.map(([view, label, ic]) => el("a", {
+      data && data.hosted ? null : el("div", { class: "nav-label", text: "Settings" }),
+      data && data.hosted ? null : SETTINGS_NAV.map(([view, label, ic]) => el("a", {
         class: "nav-item", href: "#" + view, "aria-current": ui.view === view ? "page" : null,
       }, icon(ic), el("span", { text: label })))),
     // On a phone the sidebar's lists give way to this bar along the bottom of the screen.
     el("nav", { class: "tabbar", "aria-label": "Sections" },
-      [...NAV, ["filters", "Settings", "filters"]].map(([view, label, ic]) => el("a", {
+      (data && data.hosted ? NAV.filter(([view]) => view === "leads") : [...NAV, ["filters", "Settings", "filters"]]).map(([view, label, ic]) => el("a", {
         class: "tabbar-item", href: "#" + view,
         "aria-current": (view === "filters" ? SETTINGS_VIEWS.has(ui.view) : ui.view === view) ? "page" : null,
       }, icon(ic), el("span", { text: label })))),
@@ -1455,6 +1518,7 @@ function renderSide() {
 }
 
 function sourceNote() {
+  if (data && data.hosted) return el("p", { text: "Hosted: your leads from Notion. Settings stay on your laptop." });
   const source = data && data.source;
   if (!source || source.kind !== "notion") return el("p", { text: "Runs on this computer. Nothing is sent." });
   if (source.error) {
@@ -1744,7 +1808,7 @@ function render() {
 let routed = "";
 function route() {
   const [view, sub] = location.hash.replace(/^#/, "").split("/");
-  const next = VIEWS.includes(view) ? view : "leads";
+  const next = VIEWS.includes(view) && !(data && data.hosted && view !== "leads") ? view : "leads";
   if (ui.dirty && next !== ui.view) {
     if (!window.confirm("Leave without saving your changes?")) {
       history.replaceState(null, "", routed || "#" + ui.view);

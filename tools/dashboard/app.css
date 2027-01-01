@@ -592,3 +592,7 @@ kbd {
   .kpis { display: flex; overflow-x: auto; scrollbar-width: none; }
   .kpi { flex: 0 0 auto; min-width: 104px; border-top: 0 !important; }
 }
+
+/* The hosted dashboard's sign-in (tools/hosted.py); never shown on your laptop. */
+.signin { max-width: 360px; margin: 12vh auto 0; display: grid; gap: 12px; }
+.signin .input { height: 38px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: none; color: var(--text); font: inherit; }

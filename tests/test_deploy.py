@@ -34,6 +34,12 @@ class DeployTests(unittest.TestCase):
         self.assertEqual(self.run_main([], answers("1", "2"))[0], 1)
         self.assertEqual(self.run_main([], answers("9"))[0], 1)
 
+    def test_vercel_names_the_four_secrets_and_the_upload_is_only_the_vercel_folder(self):
+        text = "\n".join(deploy.steps("vercel", db="db1"))
+        for needle in ("NOTION_TOKEN", "NOTION_DATABASE_ID (db1)", "DASHBOARD_PASSWORD", "SESSION_SECRET",
+                       "make vercel"):
+            self.assertIn(needle, text)
+
     def test_github_starts_nothing_and_says_which_secrets_are_yours_to_set(self):
         code, out, started = self.run_main(["github"])
         self.assertEqual((code, started), (0, []))

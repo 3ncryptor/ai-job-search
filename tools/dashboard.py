@@ -91,7 +91,8 @@ NOTION_TIMEOUT = 8  # one try, so a slow Notion never holds the page, or the loc
 # What a Notion row decides for a lead; the rest (filter notes, pay facts, strengths) is only local.
 NOTION_FIELDS = ("title", "company", "url", "location", "status", "fit", "fit_score", "fit_basis", "fit_matched",
                  "fit_missing", "rank_score", "rank_verdict", "deadline", "posted_date", "first_seen",
-                 "filter_verdict", "remote_label", "user_decision", "portal", "salary")
+                 "filter_verdict", "remote_label", "user_decision", "portal", "salary",
+                 "request", "request_status", "request_result", "cv_file")
 MARKS = ("approved", "rejected")
 TRACKER_FIELDS = ["date", "company", "sector", "role", "role_type", "channel", "status", "contact_person",
                   "fit_rating", "notes", "cv_file", "cover_letter_file", "source", "deadline"]

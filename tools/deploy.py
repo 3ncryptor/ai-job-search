@@ -8,13 +8,15 @@ Four ways to run the worker (tools/worker.py), all sharing your Notion database:
   3. vps      a small always-on server, with the worker as a systemd service
   4. claude   a Claude Code cloud environment, on a schedule
 
+and the hosted dashboard: vercel, the same screens on Vercel, reading and writing Notion only.
+
 For the laptop this starts the worker after asking how often it checks. For the rest it
 writes nothing and sets no secret: it prints the exact steps, with your own values filled
 in, because a sign-in, a token or a server is yours to hand over. Each mode's idle worker is
 one small Python process (about 30 MB); where the platform can cap memory, the steps do.
 
 Usage:
-  python3 tools/deploy.py [laptop|github|vps|claude] [--interval MIN] [--always]
+  python3 tools/deploy.py [laptop|github|vps|claude|vercel] [--interval MIN] [--always]
 
 Stdlib only.
 """
@@ -33,7 +35,8 @@ ROOT = Path(__file__).resolve().parent.parent
 MODES = {"laptop": "your laptop, on demand or as a service",
          "github": "a scheduled GitHub Action (private repository)",
          "vps": "an always-on server (VPS) with systemd",
-         "claude": "a Claude Code cloud environment on a schedule"}
+         "claude": "a Claude Code cloud environment on a schedule",
+         "vercel": "the hosted dashboard on Vercel, behind a password"}
 # Where the worker connects; a cloud environment's network settings must allow these.
 HOSTS = ["api.notion.com", "himalayas.app", "boards-api.greenhouse.io", "api.lever.co", "api.ashbyhq.com",
          "www.linkedin.com", "registry.npmjs.org", "pypi.org", "files.pythonhosted.org", "bun.sh"]
@@ -127,10 +130,26 @@ def claude_steps(repo: str, db: str) -> list:
     ]
 
 
+def vercel_steps(db: str) -> list:
+    return [
+        "The hosted dashboard reads and writes only Notion; a worker (any of the four modes) does the slow work.",
+        "1. `npm install -g vercel`, then `vercel login` (your Vercel account; the free Hobby plan is enough).",
+        "2. `cd vercel && vercel link` once, to make the project. Its root is the vercel/ folder, so nothing "
+        "else of the repository is uploaded.",
+        "3. Set its secrets, each with `vercel env add <NAME> production` (paste the value when asked): "
+        f"NOTION_TOKEN, NOTION_DATABASE_ID ({db}), DASHBOARD_PASSWORD (12 characters or more) and SESSION_SECRET "
+        "(`python3 -c \"import secrets; print(secrets.token_urlsafe(48))\"`).",
+        "4. `make vercel` copies the code into vercel/ and deploys it. Open the address it prints and sign in.",
+        "5. Install it on your phone from the browser's Share menu (Add to Home Screen). Settings pages stay "
+        "on your laptop's dashboard; Shortlist, Skip and the CV and outreach buttons work hosted.",
+    ]
+
+
 def steps(mode: str, interval: int = 15, always: bool = False, repo: str | None = None, db: str | None = None):
     repo, db = repo or _repo(), db or _database_id()
     return {"laptop": lambda: laptop_steps(interval, always), "github": lambda: github_steps(repo, db),
-            "vps": lambda: vps_steps(repo, db, interval), "claude": lambda: claude_steps(repo, db)}[mode]()
+            "vps": lambda: vps_steps(repo, db, interval), "claude": lambda: claude_steps(repo, db),
+            "vercel": lambda: vercel_steps(db)}[mode]()
 
 
 def ask(prompt: str, default: str, read=input) -> str:
@@ -153,10 +172,10 @@ def main(argv=None, read=input, up=worker.up) -> int:
         print("Where should the worker run?")
         for i, name in enumerate(names, 1):
             print(f"  {i}. {name:<7} {MODES[name]}")
-        pick = ask("Pick 1-4", "1", read)
-        mode = names[int(pick) - 1] if pick.isdigit() and 1 <= int(pick) <= 4 else pick
+        pick = ask(f"Pick 1-{len(names)}", "1", read)
+        mode = names[int(pick) - 1] if pick.isdigit() and 1 <= int(pick) <= len(names) else pick
         if mode not in MODES:
-            print(f"error: {pick!r} isn't one of 1-4", file=sys.stderr)
+            print(f"error: {pick!r} isn't one of 1-{len(names)}", file=sys.stderr)
             return 1
     interval = args.interval
     if interval is None and mode in ("laptop", "vps"):

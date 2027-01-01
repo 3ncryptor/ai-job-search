@@ -181,6 +181,8 @@ make test-mac   # the checks only your machine can do: job sources, Claude, Noti
 
 `make` alone lists the other commands (`make dashboard`, `make dry-run`, `make run`, `make sync`, `make check`).
 
+To keep it running in the background (`make up`, a VPS, GitHub Actions or a Claude cloud environment) or to host the dashboard on Vercel, run `make deploy`; [CLOUD.md](CLOUD.md) explains each.
+
 ### 2. Install the portal tools
 
 ```bash

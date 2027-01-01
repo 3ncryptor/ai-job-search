@@ -344,7 +344,21 @@ def row(page: dict) -> dict:
         "fit_matched": split(value["Matched skills"]), "fit_missing": split(value["Missing skills"]),
         "rank_score": value["Score"], "rank_verdict": value["Verdict"], "rank_date": value["Ranked"],
         "portal": value["Source"], "user_decision": value["Decision"] if value["Decision"] in DECISIONS else None,
+        # What the hosted dashboard queued for the worker, and the worker's answer.
+        "request": _read_select(props.get("Request")), "request_status": _read_select(props.get("Request status")),
+        "request_result": read_text(props.get("Request result")) or None, "cv_file": _file_url(props.get("CV file")),
     }
+
+
+def _file_url(prop) -> str | None:
+    """The first file's link in a files property (Notion's links to uploads expire after an hour)."""
+    files = prop.get("files") if isinstance(prop, dict) and isinstance(prop.get("files"), list) else []
+    for item in files:
+        inner = item.get(item.get("type")) if isinstance(item, dict) else None
+        url = inner.get("url") if isinstance(inner, dict) else None
+        if isinstance(url, str) and url.startswith("https://"):
+            return url
+    return None
 
 
 def page_id_from(target: str) -> str:
@@ -511,6 +525,41 @@ class NotionStore:
             props["CV file"] = {"files": [{"type": "file_upload", "file_upload": {"id": upload_id},
                                            "name": "cv.pdf"}]}
         self.api("PATCH", f"/pages/{page_id}", {"properties": props})
+
+    def request(self, key: str, request: str, note: str = "") -> dict:
+        """Queue work for the worker on a job's row (the hosted dashboard's buttons)."""
+        if request not in REQUESTS:
+            raise ValueError(f"request must be one of {list(REQUESTS)}")
+        if not isinstance(note, str) or len(note) > 300:
+            raise ValueError("a note is text of at most 300 characters")
+        saved = self._load()
+        db_id, _ = self._database(saved)
+        found = self.api("POST", f"/databases/{db_id}/query",
+                         {"page_size": 2, "filter": {"property": "Key", "rich_text": {"equals": key}}})
+        pages = [p for p in (found.get("results") or []) if isinstance(p, dict)] if isinstance(found, dict) else []
+        if not pages:
+            raise LookupError("no such lead in Notion")
+        props = pages[0].get("properties") or {}
+        if _read_select(props.get("Request status")) in ("queued", "running"):
+            raise ValueError("this lead already has a request waiting; it runs at the worker's next check")
+        self.api("PATCH", f"/pages/{pages[0]['id']}", {"properties": {
+            "Request": _select(request), "Request note": _text(note.strip()), "Request status": _select("queued"),
+            "Request result": _text("")}})
+        return {"key": key, "request": request, "request_status": "queued"}
+
+    def decide(self, key: str, decision) -> dict:
+        """Write a decision straight to a job's row, found by its Key (no local file needed)."""
+        if decision is not None and decision not in DECISIONS:
+            raise ValueError("decision must be shortlist, skip or null")
+        saved = self._load()
+        db_id, _ = self._database(saved)
+        found = self.api("POST", f"/databases/{db_id}/query",
+                         {"page_size": 2, "filter": {"property": "Key", "rich_text": {"equals": key}}})
+        pages = [p for p in (found.get("results") or []) if isinstance(p, dict)] if isinstance(found, dict) else []
+        if not pages:
+            raise LookupError("no such lead in Notion")
+        self.api("PATCH", f"/pages/{pages[0]['id']}", {"properties": {"Decision": _select(decision)}})
+        return {"key": key, "user_decision": decision}
 
     def upload(self, path: Path) -> str:
         """Upload a PDF (20 MB at most) to Notion; returns the upload id for answer()."""

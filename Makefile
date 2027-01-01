@@ -9,7 +9,8 @@
 #   make sync       sync with Notion (needs NOTION_TOKEN)
 #   make up / down  start and stop the background worker (make up ALWAYS=1 INTERVAL=30 keeps it running)
 #   make now        one worker check straight away (make now SEARCH=1 runs the search too)
-#   make deploy     pick where the worker runs: laptop, GitHub Actions, a VPS or a Claude cloud environment
+#   make deploy     pick where the worker runs (laptop, GitHub Actions, VPS, Claude cloud) or the hosted dashboard
+#   make vercel     deploy the hosted dashboard to Vercel (make deploy MODE=vercel lists the steps first)
 #
 # Nothing here signs in for you, sends an email or applies anywhere. It says what's
 # missing, with the line that installs it, instead of failing quietly.
@@ -18,10 +19,10 @@ PYTHON ?= python3
 UV ?= uv
 
 .DEFAULT_GOAL := help
-.PHONY: help tools setup check test-mac dashboard dry-run run sync up down now instant status deploy
+.PHONY: help tools setup check test-mac dashboard dry-run run sync up down now instant status deploy vercel
 
 help:
-	@sed -n '3,12p' Makefile | sed 's/^# \{0,1\}//'
+	@sed -n '3,13p' Makefile | sed 's/^# \{0,1\}//'
 
 # uv, Bun and Typst, with Homebrew, only when one is missing. Claude Code is yours to install
 # and sign in to (npm install -g @anthropic-ai/claude-code, then run claude once).
@@ -81,3 +82,7 @@ status:
 
 deploy:
 	$(PYTHON) tools/deploy.py $(MODE) $(if $(INTERVAL),--interval $(INTERVAL),) $(if $(ALWAYS),--always,)
+
+vercel:
+	$(PYTHON) tools/vercel_build.py
+	cd vercel && vercel deploy --prod
