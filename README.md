@@ -172,6 +172,15 @@ cd ai-job-search
 > [!IMPORTANT]
 > **A fork of a public repository is always public**, and `/setup` writes your personal data (name, contact details, employment history, salary expectations) into tracked files. To run your own search, start from a private copy instead, as [SETUP.md section 8](SETUP.md#8-pulling-upstream-updates-into-your-fork) shows.
 
+On a Mac, two commands do steps 2 and 3 and check the rest:
+
+```bash
+make setup      # installs uv, Bun and Typst with Homebrew if missing, the portal tools, and your settings files
+make test-mac   # the checks only your machine can do: job sources, Claude, Notion and Typst
+```
+
+`make` alone lists the other commands (`make dashboard`, `make dry-run`, `make run`, `make sync`, `make check`).
+
 ### 2. Install the portal tools
 
 ```bash

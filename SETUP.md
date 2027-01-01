@@ -2,6 +2,8 @@
 
 Step-by-step instructions for getting the AI Job Search framework running.
 
+On a Mac, `make setup` does most of this for you (with Homebrew for anything missing), and `make test-mac` then checks that job sources, Claude, Notion and Typst really work on your machine. Each says what's missing and the line that installs it. The sections below are what they do, step by step.
+
 ## 1. Prerequisites
 
 ### Claude Code
