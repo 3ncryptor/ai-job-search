@@ -38,6 +38,9 @@ fit_profile.json
 persona.json
 # Tailored one-page CVs from tools/persona_cv.py.
 cv/persona/
+# Your project memory (tools/project_memory.py) and the repository copies it reads.
+project_memory.json
+**/job_scraper/repos/
 # Cold emails, follow-ups and referral asks from tools/outreach.py.
 **/job_scraper/outreach.json
 # Strong-match alerts already sent, from tools/alerts.py.

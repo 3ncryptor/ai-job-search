@@ -58,6 +58,7 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import fit_score  # noqa: E402
 import persona as persona_mod  # noqa: E402
+import project_memory  # noqa: E402
 from rank_state import STATE, load_state  # noqa: E402
 from report_data import folder_name  # noqa: E402
 
@@ -152,21 +153,26 @@ def _skills_of(text: str) -> set:
 
 
 def project_lines(project: dict) -> list:
-    """The lines a CV may show for a project: your highlights, else its README's feature bullets."""
+    """The lines a CV may show for a project: your highlights, else the checked bullets of its review
+    in your project memory, else its README's feature bullets."""
     readme = project.get("readme") or {}
-    return list(project.get("highlights") or []) or list(readme.get("points") or [])
+    memory = project.get("memory") or {}
+    return (list(project.get("highlights") or []) or list(memory.get("bullets") or [])
+            or list(readme.get("points") or []))
 
 
 def project_sources(project: dict) -> list:
     """Everything you wrote about a project, which a reworded line of it may draw on."""
     readme = project.get("readme") or {}
+    memory = project.get("memory") or {}
     return [t for t in (project.get("name", ""), project.get("summary", ""), project.get("description", ""),
-                        readme.get("summary", ""), *project.get("highlights", []), *(readme.get("points") or []))
-            if t]
+                        readme.get("summary", ""), *project.get("highlights", []), *(readme.get("points") or []),
+                        *(memory.get("bullets") or [])) if t]
 
 
 def project_description(project: dict) -> str:
-    return project.get("summary") or project.get("description") or (project.get("readme") or {}).get("summary") or ""
+    return (project.get("summary") or project.get("description") or (project.get("readme") or {}).get("summary")
+            or (project.get("memory") or {}).get("summary") or "")
 
 
 def project_text(project: dict) -> str:
@@ -210,7 +216,8 @@ def _evidence(project: dict) -> list:
 
 
 def _score(project: dict, required: set, nice: set, kind: str, terms: set, covered: set) -> tuple:
-    """(points, skills it shows that the job wants, the posting's words it shares, why) for one project."""
+    """(points, skills it shows that the job wants, the posting's words it shares, why, relevance) for one
+    project. Relevance is the part of the points that is about this job, not about the project."""
     text = project_text(project)
     lowered = " ".join(text.lower().split())
     # The job's own skill names count too, so a skill only your fit profile knows (say "rag") still matches.
@@ -225,6 +232,7 @@ def _score(project: dict, required: set, nice: set, kind: str, terms: set, cover
     points += 0.5 * min(len(kind_hits), 4)
     shared = terms & _vocabulary([text])
     points += 0.3 * min(len(shared), 6)
+    relevance = points
     lines = project_lines(project)
     points += (0.6 if project.get("highlights") else 0.4) * min(len(lines), 4)
     evidence = _evidence(project)
@@ -237,7 +245,7 @@ def _score(project: dict, required: set, nice: set, kind: str, terms: set, cover
     if shared:
         why.append(f"shares {len(shared)} of the posting's words")
     why += evidence
-    return points, sorted(matched), sorted(shared), why
+    return points, sorted(matched), sorted(shared), why, relevance
 
 
 def pick_projects(persona: dict, skills: dict, kind: str, entry: dict | None = None, count: int | None = None,
@@ -254,14 +262,41 @@ def pick_projects(persona: dict, skills: dict, kind: str, entry: dict | None = N
     # Projects with enough lines for a full set of bullets come first; the rest only fill gaps.
     full = [c for c in candidates if len(project_lines(c[1])) >= need]
     pool = full if len(full) >= limit else candidates
+    # With a project memory, look tier by tier: projects that fit the job in P0 first, then P1,
+    # and so on; a project with no review yet counts as P2. Without one, it is a single group.
+    if any(p.get("memory") for _, p in pool):
+        groups = [[c for c in pool if tier_rank(c[1]) == rank] for rank in range(len(TIER_ORDER))]
+    else:
+        groups = [pool]
     picked, covered = [], set()
-    while pool and len(picked) < limit:
-        best = max(pool, key=lambda c: (_score(c[1], required, nice, kind, terms, covered)[0],
-                                        len(project_lines(c[1])) >= need, _recency(c[1]), -c[0]))
-        pool = [c for c in pool if c is not best]
-        points, matched, shared, why = _score(best[1], required, nice, kind, terms, covered)
-        covered |= set(matched)
-        picked.append((best[1], points, matched, why))
+
+    def rank_key(c):
+        return (_score(c[1], required, nice, kind, terms, covered)[0], len(project_lines(c[1])) >= need,
+                _recency(c[1]), -c[0])
+
+    def take(c):
+        points, matched, shared, why, _ = _score(c[1], required, nice, kind, terms, covered)
+        covered.update(matched)
+        tier = (c[1].get("memory") or {}).get("tier")
+        picked.append((c[1], points, matched, ([f"{tier} project"] if tier else []) + why))
+
+    for group in groups:
+        group = list(group)
+        while len(picked) < limit:
+            # Only projects that fit the job count here; when none is left, look in the next tier.
+            fits = [c for c in group if _score(c[1], required, nice, kind, terms, covered)[4] >= GOOD_FIT]
+            if not fits:
+                break
+            best = max(fits, key=rank_key)
+            group.remove(best)
+            take(best)
+    # Too few fit anywhere: fill from the best tiers, best score first.
+    chosen = {id(p) for p, *_ in picked}
+    rest = [c for c in pool if id(c[1]) not in chosen]
+    while rest and len(picked) < limit:
+        best = max(rest, key=lambda c: (-tier_rank(c[1]), rank_key(c)))
+        rest.remove(best)
+        take(best)
     wanted = required | nice
     fill = rules["line_fill"]
     # The same count for every pick: as many as asked (by default as many as every pick has, up to
@@ -278,6 +313,17 @@ def pick_projects(persona: dict, skills: dict, kind: str, entry: dict | None = N
                     "highlights": _choose_lines(project_lines(project), wanted, bullets, fill),
                     "matched": matched, "why": why, "score": round(points, 2)})
     return out
+
+
+TIER_ORDER = ("P0", "P1", "P2", "P3")
+# How much of a project's points must be about the job (its skills, the role's words, the posting's
+# words) for it to count as a fit: one required skill, or a nice-to-have and the role's words.
+GOOD_FIT = 2.0
+
+
+def tier_rank(project: dict) -> int:
+    tier = (project.get("memory") or {}).get("tier")
+    return TIER_ORDER.index(tier) if tier in TIER_ORDER else TIER_ORDER.index("P2")
 
 
 def _recency(project: dict) -> int:
@@ -846,8 +892,17 @@ def apply_layout_fixes(cv: dict, answer: str, persona: dict) -> dict:
     return cv
 
 
+def load_persona(persona_path: Path | None = None, memory_path: Path | None = None) -> dict:
+    """Your persona with your project memory (tiers, reviews) attached, when there is one."""
+    persona = persona_mod.load(persona_path)
+    if memory_path is None:  # the memory sits next to the persona
+        memory_path = Path(persona_path).parent / project_memory.STORE.name if persona_path else project_memory.STORE
+    return project_memory.apply(persona, project_memory.load(memory_path))
+
+
 def build(key: str, *, state: Path = STATE, persona_path: Path | None = None, base: Path = OUT,
-          ask_model=None, settings: dict | None = None, compile_pdf=None, today: date | None = None) -> dict:
+          ask_model=None, settings: dict | None = None, compile_pdf=None, today: date | None = None,
+          memory_path: Path | None = None) -> dict:
     """Build and write the CV for one stored job. `ask_model(prompt, settings)` rewords it when given.
 
     With Typst, the compiled CV is measured: rules.max_bullets per project is tried first and
@@ -859,7 +914,7 @@ def build(key: str, *, state: Path = STATE, persona_path: Path | None = None, ba
     Raises ValueError (no such job, a broken persona, a CV saying what you didn't) or RuntimeError
     (Typst failed).
     """
-    persona = persona_mod.load(persona_path)
+    persona = load_persona(persona_path, memory_path)
     rules = persona["rules"]
     _, seen = load_state(state)
     entry = seen.get(key)
@@ -932,7 +987,7 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     try:
         if args.command == "plan":
-            persona = persona_mod.load(args.persona)
+            persona = load_persona(args.persona)
             _, seen = load_state(STATE)
             entry = seen.get(args.job)
             if not isinstance(entry, dict):
