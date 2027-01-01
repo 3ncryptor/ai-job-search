@@ -599,22 +599,31 @@ function reachSection(l) {
     mine.length ? el("p", { class: "muted", text: `${mine.length} open message${mine.length === 1 ? "" : "s"} for this lead: ${mine.map((m) => `${m.kind === "referral" ? "referral ask to" : "cold email to"} ${(m.contact || {}).name || "someone"} (${m.status})`).join("; ")}.` }) : null,
     search || tailoring ? el("div", { class: "d-actions" },
       search ? btn("Draft cold email", null, () => draftOutreach(l, "cold")) : null,
-      tailoring ? btn("Ask for a referral", null, () => draftOutreach(l, "referral")) : null,
+      btn("Ask for a referral", null, () => draftOutreach(l, "referral", search, tailoring)),
       mine.length ? btn("Open Outreach", null, () => { ui.msg = mine[0].id; location.hash = "outreach"; }) : null)
-      : el("p", { class: "muted", text: "Turn on Claude web search (for cold emails) or Claude tailoring (for referral asks) on the Search page to draft them here." }),
-    el("p", { class: "faint", text: "A cold email goes only to an address Claude found on the company's own pages, which is checked again before it's kept. You send every draft yourself from your mail app." }));
+      : el("p", { class: "muted", text: "Turn on Claude web search (to find the person for a cold email or referral ask) or Claude tailoring (for an ask to someone you name) on the Search page to draft them here." }),
+    el("p", { class: "faint", text: "Claude picks people only from the company's own pages, the posting or GitHub, and shows where it found each one and why. An address is kept only if that page shows it, checked again. You send every draft yourself." }));
 }
 
-function draftOutreach(l, kind) {
+// A referral ask goes to someone you name (someone you know is the strongest ask), or, with the
+// name left blank, to the best person Claude finds on the company's own pages or GitHub.
+function draftOutreach(l, kind, search, tailoring) {
   let contact = null;
   if (kind === "referral") {
-    const name = (window.prompt(`Who at ${l.company || "the company"} would you ask? Their name:`) || "").trim();
-    if (!name) return null;
-    const how = (window.prompt(`How do you know ${name}? (optional, it shapes the tone)`) || "").trim();
-    const email = (window.prompt(`${name}'s email, if you have it (optional):`) || "").trim();
-    contact = { name, how, email };
+    const asked = window.prompt(`Someone you know at ${l.company || "the company"}? Type their name.` +
+      (search ? " Leave it blank and Claude finds the best person to ask." : ""));
+    if (asked === null) return null;
+    const name = asked.trim();
+    if (!name && !search) { toast("Turn on Claude web search on the Search page to have Claude find someone.", true); return null; }
+    if (name && !tailoring) { toast("Turn on Claude tailoring on the Search page to draft an ask to someone you name.", true); return null; }
+    if (name) {
+      const how = (window.prompt(`How do you know ${name}? (optional, it shapes the tone)`) || "").trim();
+      const email = (window.prompt(`${name}'s email, if you have it (optional):`) || "").trim();
+      contact = { name, how, email };
+    }
   }
-  return guarded(kind === "cold" ? "Claude is looking for the right person and drafting…" : "Claude is drafting the ask…", async () => {
+  const finding = kind === "cold" || !contact;
+  return guarded(finding ? "Claude is looking for the right person and drafting…" : "Claude is drafting the ask…", async () => {
     const r = await api("/api/outreach/draft", { key: l.key, kind, contact });
     await load();
     ui.msg = r.id;
@@ -753,6 +762,7 @@ function msgDetail(m) {
       ["Deadline", longDate(m.deadline)],
     ]),
     bullets("Check before sending", m.warnings),
+    m.notes ? el("section", { class: "d-sec" }, el("h3", { text: "Notes" }), el("p", { text: m.notes })) : null,
     m.body ? el("section", { class: "d-sec" }, el("h3", { text: "Draft" }), el("pre", { class: "msg-body", text: m.body })) : null,
     (m.follow_ups || []).map((f, i) => el("section", { class: "d-sec" },
       el("h3", { text: `Follow-up ${i + 1}${f.sent_on ? ", sent " + longDate(f.sent_on) : ""}` }),

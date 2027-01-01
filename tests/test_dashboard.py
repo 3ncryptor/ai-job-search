@@ -655,8 +655,10 @@ class PhaseTwoTest(Fixture):
         answer = {"subject": "Could you refer me?", "body": body}
         with mock.patch.object(dashboard.outreach_draft.pipeline, "ask_claude", return_value=json.dumps(answer)), \
                 mock.patch.object(dashboard.Workspace, "_settings",
-                                  return_value={"tailoring": {"enabled": True}, "outreach": {}}):
-            self.assertEqual(self.post("/api/outreach/draft", {"key": "a", "kind": "referral"})[0], 400)  # no name
+                                  return_value={"tailoring": {"enabled": True}, "web_search": {"enabled": False},
+                                                "outreach": {}}):
+            # no name means Claude finds someone, which needs web search, and that's off here
+            self.assertEqual(self.post("/api/outreach/draft", {"key": "a", "kind": "referral"})[0], 400)
             status, item = self.post("/api/outreach/draft", {"key": "a", "kind": "referral",
                                                              "contact": {"name": "Sam", "how": "college"}})
         self.assertEqual(status, 200, item)

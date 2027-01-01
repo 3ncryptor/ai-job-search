@@ -27,16 +27,25 @@ Open a lead and use **Reach out**:
   web search is on). It looks for a founder, CTO or hiring contact on the
   company's own site, its GitHub or the posting, and drafts a short email that
   names the projects the lead's CV shows.
-- **Ask for a referral** asks for the name of the person you know there, how you
-  know them and, if you have it, their address, then runs Claude Code with no
-  tools (the `tailoring` step) to draft the ask.
+- **Ask for a referral** asks for the name of someone you know there.
+  - Type a name (with how you know them and, if you have it, their address) and
+    Claude Code drafts the ask with no tools (the `tailoring` step). Someone who
+    knows you is the strongest referral, so this always wins over a pick.
+  - Leave it blank and Claude Code (the `web_search` step) finds the best person
+    to ask: someone named on the company's own team, about, careers or blog
+    pages or its GitHub organisation, on the team the role is in (an engineer
+    on that product beats a founder, who beats a recruiter). The draft shows
+    who they are, the page that names them and why they're the one. Their
+    address is kept only if that page shows it; otherwise the draft has none,
+    and you reach them where the page shows. LinkedIn is never searched, so
+    people you'd only find there (your college's alumni, say) are yours to name.
 
 `tools/outreach_draft.py` checks each draft before it's kept, and refuses one
 that breaks a rule, saying which:
 
 | Check | Why |
 |---|---|
-| The address is on the `https://` page given as its source, fetched again here | An address Claude made up, or read off a search snippet, never reaches your draft |
+| The address is on the `https://` page given as its source, fetched again here, and a person Claude found is named there | An address or a person Claude made up, or read off a search snippet, never reaches your draft |
 | That page is on the company's site, the posting's site or GitHub, and isn't a private or numeric address | No email-finder sites, no requests to your own network |
 | It names at least one of your projects, and every number and link in it is yours or the posting's | Nothing is claimed about you that you didn't write |
 | No em dashes, a subject of at most 8 words, 100 to 200 words (50 to 160 for a referral ask) | Short, in your voice |
@@ -47,6 +56,7 @@ A lead your filters failed gets no draft, and a lead with an open cold email
 ```bash
 python3 tools/outreach_draft.py cold --job KEY
 python3 tools/outreach_draft.py referral --job KEY --name "Ravi" --how "college senior" [--email ADDR]
+python3 tools/outreach_draft.py referral --job KEY                # Claude finds the person to ask
 ```
 
 A cold email needs the address and the `https://` page it was found on, so it

@@ -112,11 +112,34 @@ class DraftTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "already an open message"):
             self.draft()
 
-    def test_a_referral_ask_needs_a_name_and_keeps_the_contact_you_gave(self):
-        with self.assertRaisesRegex(ValueError, "needs the name"):
-            self.draft("referral", REFERRAL)
+    def test_a_referral_ask_to_someone_you_name_keeps_the_contact_you_gave(self):
         item = self.draft("referral", REFERRAL, contact={"name": "Ravi", "role": "Engineer", "how": "college"})
         self.assertEqual((item["kind"], item["contact"]["name"], item["contact"]["email"]), ("referral", "Ravi", ""))
+
+    def test_with_no_name_claude_finds_the_person_and_says_where_and_why(self):
+        self.pages["https://globex.io/team"] = "<h3>Ravi Kumar</h3><p>Engineer, retrieval team</p>"
+        found = {**REFERRAL, "contact": {"name": "Ravi Kumar", "role": "Engineer", "email": "",
+                                         "source": "https://globex.io/team"},
+                 "why": "He works on the retrieval team the role is in.", "company_site": "https://globex.io"}
+        item = self.draft("referral", found)
+        self.assertEqual((item["kind"], item["contact"]["name"], item["contact"]["email"]),
+                         ("referral", "Ravi Kumar", ""))
+        self.assertEqual(item["contact"]["source"], "https://globex.io/team")
+        self.assertIn("Found by Claude: He works on the retrieval team", item["notes"])
+        self.assertIn("No published address", item["notes"])
+
+    def test_a_person_claude_finds_must_be_named_on_the_page_and_any_address_shown_there(self):
+        self.pages["https://globex.io/team"] = "<h3>Ravi Kumar</h3>"
+        found = {**REFERRAL, "contact": {"name": "Meera Iyer", "role": "Engineer", "email": "",
+                                         "source": "https://globex.io/team"}, "company_site": "https://globex.io"}
+        with self.assertRaisesRegex(ValueError, "Meera Iyer isn't named"):
+            self.draft("referral", found)
+        found["contact"] = {**found["contact"], "name": "Ravi Kumar", "email": "ravi@globex.io"}
+        with self.assertRaisesRegex(ValueError, "ravi@globex.io isn't on"):
+            self.draft("referral", found)
+        found["contact"]["source"] = "https://www.linkedin.com/in/ravi"
+        with self.assertRaisesRegex(ValueError, "not the company's site"):
+            self.draft("referral", found)
 
     def test_the_prompt_carries_your_projects_and_calls_pages_data(self):
         seen = {}
@@ -138,6 +161,9 @@ class DraftTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Claude tailoring"):
             od.draft(LEAD["key"], "referral", state=self.state, store=self.store, persona_path=self.persona,
                      cv_base=self.cv, settings=settings, contact={"name": "Ravi"}, today=DAY)
+        with self.assertRaisesRegex(ValueError, "Claude web search"):  # finding someone needs the web
+            od.draft(LEAD["key"], "referral", state=self.state, store=self.store, persona_path=self.persona,
+                     cv_base=self.cv, settings=settings, today=DAY)
 
 
 if __name__ == "__main__":
