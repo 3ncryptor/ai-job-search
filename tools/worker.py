@@ -366,7 +366,10 @@ def launchd_plist(root: Path = ROOT, python: str | None = None) -> str:
 
 
 def systemd_unit(root: Path = ROOT, python: str | None = None, memory_mb_cap: int = 256, user: bool = True) -> str:
-    """A systemd service with a hard memory cap: the kernel stops it past MemoryMax."""
+    """A systemd service with a hard memory cap: the kernel stops it past MemoryMax.
+
+    Paths are written with forward slashes, since the unit is for a Linux box whichever
+    machine printed it."""
     py = python or _python()
     quoted = lambda p: '"' + str(p).replace("\\", "\\\\").replace('"', '\\"') + '"'  # noqa: E731
     return f"""[Unit]
@@ -375,9 +378,9 @@ After=network-online.target
 
 [Service]
 Type=simple
-WorkingDirectory={quoted(root)}
+WorkingDirectory={quoted(Path(root).as_posix())}
 ExecStart={quoted(py)} tools/worker.py run
-EnvironmentFile=-{quoted(root / '.env')}
+EnvironmentFile=-{quoted((Path(root) / '.env').as_posix())}
 Restart=always
 RestartSec=60
 Nice=10
