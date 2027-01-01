@@ -28,6 +28,37 @@ seen_jobs.json ┘                                                      │
   and feature bullets). Your own `highlights` for a project come before the
   README's lines. Anything you hide never appears.
 - **The lead**: the job's title, company and the skills read from the posting.
+- **Your project memory** (`project_memory.json`, gitignored): every project
+  reviewed once, with a tier from P0 (leads a CV) to P3 (left off). See below.
+
+## 0. Review each project once (the project memory)
+
+Reading every repository for every job would be slow and costly, so each one
+is reviewed once and the review is kept until you push to it again:
+
+```bash
+python3 tools/project_memory.py scan      # free: git facts and a first tier
+python3 tools/project_memory.py review    # Claude reads each project once
+python3 tools/project_memory.py tier DeskBuddy skip   # your call, kept
+```
+
+- **Facts, free.** `scan` clones each shown project (your public GitHub only,
+  nothing run) and reads what git shows: when it started and was last pushed,
+  how many commits are yours, files and languages, tests, CI, release tags and
+  a build plan. Those give a first tier.
+- **Claude's review, once.** `review` gives Claude Code the README, the build
+  plan, the file list, the manifest and the biggest source files, with no
+  tools. It answers what the project does, how hard the problem is, the
+  quality of the work, whose it is, the roles it fits, a tier with its
+  reasons, and up to six CV bullets. Every bullet goes through the same claim
+  check as a CV's rewrites against that material, so a review can't invent a
+  number or a tool. It runs with your tailoring settings.
+- **Your call wins.** Pin any project to P0 to P3, or "skip" to keep it off
+  every CV, in the dashboard's **Projects** view (key `9`) or with `tier`.
+  `auto` goes back to the review.
+- **Refreshed only on change.** Each review is tied to the repository's last
+  commit. A push means a new scan and a new review; an untouched repository is
+  never read again.
 
 ## 1. Read the job
 
@@ -37,7 +68,14 @@ projects count.
 
 ## 2. Pick three projects for this job
 
-Every project is scored against this posting:
+With a project memory, the search goes tier by tier: it takes the P0 projects
+that fit this job first, then P1 only if P0 has fewer than three that fit,
+and so on. A project "fits" when the part of its score about this job (its
+skills, the role's words, the posting's words) reaches 2, about one required
+skill. If fewer than three fit anywhere, the gap is filled from the best tiers.
+A repository not reviewed yet counts as P2.
+
+Within a tier, every project is scored against this posting:
 
 | What the project shows | Points |
 |---|---|
@@ -104,9 +142,10 @@ layout.
 
 ## Making it better
 
-- **Write highlights for your best projects.** Your own lines always beat
-  README lines, and lines that already fill one printed line need no
-  rewriting.
+- **Set your tiers.** A minute in the Projects view beats any score: pin your
+  best work to P0 and skip what you'd never show.
+- **Write highlights for your best projects.** Your own lines always come
+  first, then the review's checked bullets, then README lines.
 - **Keep READMEs honest and specific.** A README's feature bullets can
   appear on a CV, so they're worth writing as you'd want a reader to see them.
 - **Hide what you'd never show** (`"hide": true`), such as coursework or a

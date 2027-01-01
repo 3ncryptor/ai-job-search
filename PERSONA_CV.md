@@ -51,6 +51,14 @@ then `persona.py github --user <name> --repos-json repos.json --write`. Add
 one request per repository, so with many repositories set `GITHUB_TOKEN`; a
 rate limit stops the reads and keeps what the last refresh found.
 
+## Your project memory
+
+`tools/project_memory.py` reviews each shown project once (git facts for free,
+then Claude's review) and keeps it in `project_memory.json` (gitignored),
+keyed to the repository's last commit. Each project gets a tier, P0 to P3; you
+can pin any tier, or skip a project, in the dashboard's Projects view or with
+`project_memory.py tier NAME P1`. [CV_PIPELINE.md](CV_PIPELINE.md) explains it.
+
 ## A CV for one job
 
 ```bash
@@ -61,8 +69,10 @@ python3 tools/persona_cv.py build --job <key> [--claude]
 Or press **Build CV** on a lead in the dashboard. The CV:
 
 1. **Reads the kind of role** from the title and the job's skills.
-2. **Picks three projects for this job.** Every project you haven't hidden is
-   scored against the posting: its required skills count twice, its
+2. **Picks three projects for this job.** With a project memory it looks
+   among your P0 projects first and moves to the next tier only when too few
+   fit. Within a tier, every project you haven't hidden is scored against the
+   posting: its required skills count twice, its
    nice-to-have skills once, words that name the kind of role ("agent" for an
    AI role, "api" for backend) and the posting's own words a little, and a live
    link or ten stars a little more. A skill another pick already shows counts
