@@ -66,6 +66,9 @@ MAX_DESCRIPTION = 20_000
 MAX_FIELD = 300  # title, location, team
 MAX_URL = 2048
 MAX_MARKUP = 200_000  # the gate's input; a posting is far shorter
+MAX_JSON_DEPTH = 64  # a board's JSON nests a few levels; a deeper one is refused, not parsed
+_JSON_STRING = re.compile(r'"(?:[^"\\]|\\.)*"')
+_BRACKET = re.compile(r"[\[\]{}]")
 
 ATS_NAMES = ("greenhouse", "lever", "ashby")
 LEVER_REGIONS = {"global": "api.lever.co", "eu": "api.eu.lever.co"}
@@ -246,9 +249,24 @@ class Fetcher:
                 raise FeedError(f"{last} after {attempt + 1} attempt{'s' if attempt else ''}")
             self._sleep(wait)
         try:
-            return json.loads(body.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
+            text = body.decode("utf-8")
+            if _nesting(text) > MAX_JSON_DEPTH:
+                raise ValueError("too deeply nested")
+            return json.loads(text)
+        except (UnicodeDecodeError, ValueError, RecursionError):  # JSONDecodeError is a ValueError
             raise FeedError("the board's response is not JSON") from None
+
+
+def _nesting(text: str) -> int:
+    """How deeply a JSON text's arrays and objects nest, brackets inside strings not counted.
+
+    Python 3.14 parses thousands of levels without a RecursionError, so a hostile board's
+    "[[[[..." would be handed on; no real job board nests more than a few levels."""
+    depth = deepest = 0
+    for bracket in _BRACKET.findall(_JSON_STRING.sub("", text)):
+        depth += 1 if bracket in "[{" else -1
+        deepest = max(deepest, depth)
+    return deepest
 
 
 # --------------------------------------------------------------------------- parsing

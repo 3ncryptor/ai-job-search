@@ -394,6 +394,12 @@ class HostileDataTests(unittest.TestCase):
         job = self.parse(dict(LEVER_BOARD[0], categories={"location": "Remote " * 50_000}))[0]
         self.assertLessEqual(len(job["location"]), cf.MAX_FIELD)
 
+    def test_brackets_inside_strings_do_not_count_as_nesting(self):
+        fetcher = cf.Fetcher(robots=lambda url: (0, "ALLOWED"))
+        fetcher._open = lambda url: b'[{"title": "' + b"[" * 500 + b'\\"{"}]'
+        title = fetcher("https://api.lever.co/v0/postings/x?mode=json")[0]["title"]
+        self.assertEqual(title, "[" * 500 + '"{')  # the escaped quote ends no string
+
     def test_deeply_nested_json_is_a_feed_error(self):
         fetcher = cf.Fetcher(robots=lambda url: (0, "ALLOWED"))
         fetcher._open = lambda url: b"[" * 100_000 + b"]" * 100_000
