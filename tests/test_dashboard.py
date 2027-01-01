@@ -644,6 +644,26 @@ class PhaseTwoTest(Fixture):
         self.assertEqual(self.post("/api/projects/tier", {"name": "ragkit", "tier": "best"})[0], 400)
         self.assertEqual(self.post("/api/projects/tier", {"name": "nope", "tier": "P1"})[0], 400)
 
+    def test_a_drafted_outreach_message_is_stored_checked_and_never_sent(self):
+        self.assertEqual(self.post("/api/outreach/draft", {"key": "a", "kind": "cold"})[0], 400)  # search is off
+        body = ("Hi Sam, I read on your site that the company builds tools for small teams. I'm a student who "
+                "builds LLM tools in Python and would like to help as an intern. My ragkit project is a retrieval "
+                "toolkit for LLM apps that I built in Python, wrote the tests for and packaged for PyPI, so other "
+                "people can install it. Your role asks for Python work, which is what I do most days. Would you "
+                "have a few minutes for a short call, or should I apply through the posting? My CV is attached, "
+                "and thanks for reading it. Asha")
+        answer = {"subject": "Could you refer me?", "body": body}
+        with mock.patch.object(dashboard.outreach_draft.pipeline, "ask_claude", return_value=json.dumps(answer)), \
+                mock.patch.object(dashboard.Workspace, "_settings",
+                                  return_value={"tailoring": {"enabled": True}, "outreach": {}}):
+            self.assertEqual(self.post("/api/outreach/draft", {"key": "a", "kind": "referral"})[0], 400)  # no name
+            status, item = self.post("/api/outreach/draft", {"key": "a", "kind": "referral",
+                                                             "contact": {"name": "Sam", "how": "college"}})
+        self.assertEqual(status, 200, item)
+        self.assertEqual((item["kind"], item["status"], item["contact"]["name"]), ("referral", "draft", "Sam"))
+        self.assertEqual([i["id"] for i in self.get_json("/api/state")["outreach"]["items"]], [item["id"]])
+        self.assertEqual(self.post("/api/outreach/draft", {"key": "a", "kind": "mail"})[0], 400)
+
     def test_build_cv_writes_the_files_and_the_lead_shows_them(self):
         status, result = self.post("/api/cv/build", {"key": "a"})
         self.assertEqual(status, 200, result)

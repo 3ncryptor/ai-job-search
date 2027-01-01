@@ -71,6 +71,7 @@ import fit_score  # noqa: E402
 import job_filters  # noqa: E402
 import notion_store  # noqa: E402
 import outreach  # noqa: E402
+import outreach_draft  # noqa: E402
 import persona as persona_mod  # noqa: E402
 import persona_cv  # noqa: E402
 import project_memory  # noqa: E402
@@ -160,6 +161,7 @@ class Workspace:
         self.alerts = self.root / "job_scraper" / "alerts.json"
         self.lock = threading.Lock()
         self.cv_lock = threading.Lock()  # one CV build at a time, without holding up the other writes
+        self.draft_lock = threading.Lock()  # one Claude outreach draft at a time, the same way
         self.source = source
         self._make_store = make_store or self._notion_store
         self._notion = (None, None, None)  # (read at, jobs by key, error)
@@ -588,6 +590,21 @@ class Workspace:
         with self.lock:
             return outreach.add(self.outreach, item)
 
+    def draft_outreach(self, key: str, kind, contact=None) -> dict:
+        """Claude drafts a cold email or referral ask for one lead, checked; it's stored as a draft."""
+        if kind not in outreach_draft.KINDS:
+            raise ValueError("kind must be cold or referral")
+        if not self.draft_lock.acquire(blocking=False):
+            raise Busy("a draft is being written; try again when it's done")
+        try:  # the Claude call (up to its step's timeout) holds no lock the other writes wait on
+            item = outreach_draft.prepare(key, kind, state=self.state, store=self.outreach,
+                                          persona_path=self.persona, cv_base=self.cv_base, contact=contact,
+                                          settings=self._settings())
+        finally:
+            self.draft_lock.release()
+        with self.lock:
+            return outreach.add(self.outreach, item)
+
     def mark_outreach(self, item_id, status, follow_up=None) -> dict:
         if status not in OUTREACH_STATUSES:
             raise ValueError("status must be sent, replied or closed")
@@ -947,6 +964,8 @@ def make_handler(ws: Workspace, token: str, port_ref: dict, allowed_hosts: tuple
                     result = ws.mark_applied(str(data.get("key")))
                 elif path == "/api/outreach/add":
                     result = ws.add_outreach(data.get("item"))
+                elif path == "/api/outreach/draft":
+                    result = ws.draft_outreach(str(data.get("key")), data.get("kind"), data.get("contact"))
                 elif path == "/api/outreach/mark":
                     result = ws.mark_outreach(data.get("id"), data.get("status"), data.get("follow_up"))
                 elif path == "/api/outreach/follow-ups":
@@ -961,7 +980,7 @@ def make_handler(ws: Workspace, token: str, port_ref: dict, allowed_hosts: tuple
                 return self._error(HTTPStatus.CONFLICT, str(exc))
             except (ValueError, TypeError, UnicodeDecodeError) as exc:
                 return self._error(HTTPStatus.BAD_REQUEST, str(exc))
-            except RuntimeError as exc:  # Typst failed to compile a CV
+            except RuntimeError as exc:  # Typst failed to compile a CV, or Claude gave no answer
                 return self._error(HTTPStatus.INTERNAL_SERVER_ERROR, str(exc)[:400])
             except OSError as exc:
                 return self._error(HTTPStatus.INTERNAL_SERVER_ERROR, f"could not write the file: {exc.strerror or exc}")

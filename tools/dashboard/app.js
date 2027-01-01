@@ -456,6 +456,7 @@ function leadDetail(l) {
       postingButton(l.url), notionButton(l.notion_url)),
     l.only_in_notion ? el("p", { class: "muted", text: "This row is only in Notion, so set its Decision there." }) : null,
     l.only_in_notion ? null : cvSection(l),
+    l.only_in_notion ? null : reachSection(l),
     props([
       ["Status", [st(g.kind, g.label), g.label]],
       ["Application", l.application ? cap(l.application) : null],
@@ -585,6 +586,40 @@ function cvSection(l) {
       applied === "drafted" ? btn("I've submitted it", null, () => markApplied(l), "primary") : null,
       applied && applied !== "drafted" ? el("span", { class: "pill", text: cap(applied) }) : null),
     cv && !applied ? el("p", { class: "faint", text: "Apply records it in your tracker and opens the posting. You submit it there yourself; nothing is sent from here." }) : null);
+}
+
+// Claude drafts a cold email (it finds the address on the company's own pages) or a referral ask
+// to someone you name. The draft lands on the Outreach page; nothing is sent from here.
+function reachSection(l) {
+  if (l.filter_verdict === "fail") return null;
+  const cfg = (data.pipeline || {}).config || {};
+  const search = (cfg.web_search || {}).enabled, tailoring = (cfg.tailoring || {}).enabled;
+  const mine = (((data.outreach || {}).items) || []).filter((m) => m.job_key === l.key && m.status !== "closed");
+  return el("section", { class: "d-sec" }, el("h3", { text: "Reach out" }),
+    mine.length ? el("p", { class: "muted", text: `${mine.length} open message${mine.length === 1 ? "" : "s"} for this lead: ${mine.map((m) => `${m.kind === "referral" ? "referral ask to" : "cold email to"} ${(m.contact || {}).name || "someone"} (${m.status})`).join("; ")}.` }) : null,
+    search || tailoring ? el("div", { class: "d-actions" },
+      search ? btn("Draft cold email", null, () => draftOutreach(l, "cold")) : null,
+      tailoring ? btn("Ask for a referral", null, () => draftOutreach(l, "referral")) : null,
+      mine.length ? btn("Open Outreach", null, () => { ui.msg = mine[0].id; location.hash = "outreach"; }) : null)
+      : el("p", { class: "muted", text: "Turn on Claude web search (for cold emails) or Claude tailoring (for referral asks) on the Search page to draft them here." }),
+    el("p", { class: "faint", text: "A cold email goes only to an address Claude found on the company's own pages, which is checked again before it's kept. You send every draft yourself from your mail app." }));
+}
+
+function draftOutreach(l, kind) {
+  let contact = null;
+  if (kind === "referral") {
+    const name = (window.prompt(`Who at ${l.company || "the company"} would you ask? Their name:`) || "").trim();
+    if (!name) return null;
+    const how = (window.prompt(`How do you know ${name}? (optional, it shapes the tone)`) || "").trim();
+    const email = (window.prompt(`${name}'s email, if you have it (optional):`) || "").trim();
+    contact = { name, how, email };
+  }
+  return guarded(kind === "cold" ? "Claude is looking for the right person and drafting…" : "Claude is drafting the ask…", async () => {
+    const r = await api("/api/outreach/draft", { key: l.key, kind, contact });
+    await load();
+    ui.msg = r.id;
+    toast(`Draft ready on the Outreach page${(r.warnings || []).length ? ", with a warning to check" : ""}. Nothing was sent.`, (r.warnings || []).length > 0);
+  });
 }
 
 async function guarded(label, work) {
@@ -738,7 +773,7 @@ function renderOutreach() {
   const nudges = (due.apply_anyway || []).map((n) => `${n.company}: ${n.days_left < 0 ? "the deadline has passed" : `${n.days_left} day${n.days_left === 1 ? "" : "s"} left`} and no referral yet, so apply without waiting.`);
   if (!(out.items || []).length) {
     return [topbar(["Outreach"]), el("div", { class: "body" }, empty("pass", "No cold emails or referral asks yet",
-      out.error || "Run /coldmail <company> in Claude Code to draft one. Drafts show up here to copy into your mail app."))];
+      out.error || "Open a lead and use Reach out, or run /coldmail <company> in Claude Code. Drafts show up here to copy into your mail app."))];
   }
   const list = outreachItems();
   if (!list.some((m) => m.id === ui.msg)) ui.msg = list.length ? list[0].id : null;
