@@ -21,6 +21,10 @@ workflows:
     '.github/workflows/upstream-watch.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/setup-python@v7.1.0'
+    '.github/workflows/worker.yml':
+        - 'actions/checkout@v7.0.1'
+        - 'actions/setup-python@v7.1.0'
+        - 'oven-sh/setup-bun@v2.2.0'
 dependencies:
     'actions/checkout@v7.0.1':
         ref: 'v7.0.1'

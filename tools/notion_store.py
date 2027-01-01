@@ -80,6 +80,15 @@ PROPERTIES = {
 }
 
 
+# The queue the Vercel dashboard writes and the worker (tools/worker.py) reads: a job's row
+# asks for work with Request, and the worker answers in Request status, Request result and CV file.
+# They aren't in PROPERTIES, so a sync never overwrites a request with the local row.
+REQUESTS = ("Build CV", "Draft cold email", "Ask for a referral")
+REQUEST_STATUSES = ("queued", "running", "done", "failed")
+REQUEST_PROPERTIES = {"Request": "select", "Request note": "rich_text", "Request status": "select",
+                      "Request result": "rich_text", "CV file": "files"}
+
+
 class NotFound:
     """What a request for a missing object returns."""
 
@@ -186,6 +195,30 @@ class NotionApi:
                 raise NotionError("Notion's reply wasn't an object")
             return result
         raise NotionError("Notion kept refusing the request")
+
+    def send_file(self, upload_id: str, filename: str, data: bytes, content_type: str) -> dict:
+        """Send a file's bytes to a file upload made with POST /file_uploads. Raises NotionError."""
+        if not re.fullmatch(r"[0-9a-fA-F-]{32,36}", upload_id or ""):
+            raise ValueError("not a Notion file upload id")
+        boundary = "----ai-job-search-" + os.urandom(12).hex()
+        safe = re.sub(r'[^A-Za-z0-9._-]', "_", filename)[:100] or "file"
+        body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{safe}\"\r\n"
+                f"Content-Type: {content_type}\r\n\r\n").encode("ascii") + data + f"\r\n--{boundary}--\r\n".encode()
+        request = urllib.request.Request(f"{API}/file_uploads/{upload_id}/send", data=body, method="POST", headers={
+            "Authorization": f"Bearer {self._token}", "Notion-Version": NOTION_VERSION,
+            "Content-Type": f"multipart/form-data; boundary={boundary}"})
+        try:
+            with self._urlopen(request, timeout=self._timeout) as response:
+                raw = response.read(MAX_BYTES + 1)
+        except urllib.error.HTTPError as exc:
+            raise NotionError(f"Notion answered {exc.code}: {_message(exc)}", exc.code) from None
+        except (OSError, http.client.HTTPException):
+            raise NotionError("could not reach Notion to send the file") from None
+        try:
+            result = json.loads(raw.decode("utf-8") or "{}")
+        except ValueError:
+            raise NotionError("Notion's reply wasn't JSON") from None
+        return result if isinstance(result, dict) else {}
 
 
 def _wait(exc, attempt: int) -> float:
@@ -395,7 +428,7 @@ class NotionStore:
         props = db.get("properties") if isinstance(db.get("properties"), dict) else {}
         decision = props.get("Decision")
         can_pull = isinstance(decision, dict) and decision.get("type") == "select"
-        missing = {n: {k: {}} for n, k in PROPERTIES.items() if n not in props}
+        missing = {n: {k: {}} for n, k in {**PROPERTIES, **REQUEST_PROPERTIES}.items() if n not in props}
         if missing and repair:
             self._write("PATCH", f"/databases/{db_id}", {"properties": missing})
         return db_id, can_pull
@@ -447,6 +480,48 @@ class NotionStore:
             job["page_url"] = remote["page_url"]
             jobs[key] = job
         return jobs
+
+    # -- the queue
+    def queued(self) -> list:
+        """The requests waiting for the worker, oldest first: {page_id, key, request, note}."""
+        saved = self._load()
+        db_id, _ = self._database(saved)  # adds the request columns the first time
+        body = {"page_size": 100, "filter": {"property": "Request status", "select": {"equals": "queued"}},
+                "sorts": [{"timestamp": "last_edited_time", "direction": "ascending"}]}
+        result = self.api("POST", f"/databases/{db_id}/query", body)
+        if isinstance(result, NotFound):
+            raise ValueError("the Notion database no longer exists")
+        out = []
+        for page in result.get("results") or []:
+            if not isinstance(page, dict):
+                continue
+            props = page.get("properties") if isinstance(page.get("properties"), dict) else {}
+            request, key = _read_select(props.get("Request")), read_text(props.get("Key"))
+            if isinstance(page.get("id"), str) and key and request in REQUESTS:
+                out.append({"page_id": page["id"], "key": key, "request": request,
+                            "note": read_text(props.get("Request note"))[:300]})
+        return out
+
+    def answer(self, page_id: str, status: str, result: str = "", upload_id: str | None = None) -> None:
+        """Write a request's status and result to its row."""
+        if status not in REQUEST_STATUSES:
+            raise ValueError(f"status must be one of {list(REQUEST_STATUSES)}")
+        props = {"Request status": _select(status), "Request result": _text(result)}
+        if upload_id:
+            props["CV file"] = {"files": [{"type": "file_upload", "file_upload": {"id": upload_id},
+                                           "name": "cv.pdf"}]}
+        self.api("PATCH", f"/pages/{page_id}", {"properties": props})
+
+    def upload(self, path: Path) -> str:
+        """Upload a PDF (20 MB at most) to Notion; returns the upload id for answer()."""
+        data = Path(path).read_bytes()
+        if len(data) > MAX_BYTES:
+            raise ValueError("the file is larger than Notion takes in one upload")
+        made = self.api("POST", "/file_uploads", {"filename": Path(path).name, "content_type": "application/pdf"})
+        if isinstance(made, NotFound) or not isinstance(made.get("id"), str):
+            raise NotionError("Notion made no file upload")
+        self.api.send_file(made["id"], Path(path).name, data, "application/pdf")
+        return made["id"]
 
     def set_decision(self, key: str, decision) -> bool:
         """Write one decision to its row now. False when the job has no row yet (the next sync adds it)."""

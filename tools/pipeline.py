@@ -160,6 +160,9 @@ DEFAULT_SETTINGS = {
     # A message to your phone (ntfy) and a list on the dashboard when a job passes your filters
     # with a fit score or rank of at least min_score (tools/alerts.py). Off until you turn it on.
     "alerts": dict(alerts.DEFAULTS),
+    # The background worker (tools/worker.py): how often it checks Notion for jobs the dashboard
+    # queued, how often it runs a search, and the memory it may use before it restarts itself.
+    "worker": {"poll_minutes": 15, "pipeline_every_hours": 24, "max_memory_mb": 256},
 }
 
 
@@ -216,7 +219,7 @@ def validate_settings(doc) -> dict:
     errors = []
     known = {"_comment", "queries", "jobage_days", "company_feeds", "portals", "limit_per_search",
              "max_details_per_run", "fit_bands", "reading", "web_search", "ranking", "notion", "tailoring",
-             "outreach", "alerts"}
+             "outreach", "alerts", "worker"}
     if set(doc) - known:
         errors.append(f"unknown setting(s): {sorted(set(doc) - known)}")
     queries = doc.get("queries")
@@ -310,6 +313,13 @@ def validate_settings(doc) -> dict:
         errors.append("tailoring.enabled must be true or false")
     _int(tailoring.get("timeout_seconds"), "tailoring.timeout_seconds", 10, 900, errors)
     _check_command(tailoring.get("command"), "tailoring.command", errors)
+    worker = doc.get("worker")
+    if not isinstance(worker, dict) or set(worker) - {"poll_minutes", "pipeline_every_hours", "max_memory_mb"}:
+        errors.append("worker may set only poll_minutes, pipeline_every_hours and max_memory_mb")
+        worker = {}
+    _int(worker.get("poll_minutes"), "worker.poll_minutes", 5, 240, errors)
+    _int(worker.get("pipeline_every_hours"), "worker.pipeline_every_hours", 1, 168, errors)
+    _int(worker.get("max_memory_mb"), "worker.max_memory_mb", 64, 2048, errors)
     for check, key in ((outreach.validate_settings, "outreach"), (alerts.validate_settings, "alerts")):
         try:
             check(doc.get(key))

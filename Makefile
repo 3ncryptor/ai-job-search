@@ -7,6 +7,9 @@
 #   make dashboard  open the dashboard
 #   make dry-run    find postings without storing them;  make run  finds and stores them
 #   make sync       sync with Notion (needs NOTION_TOKEN)
+#   make up / down  start and stop the background worker (make up ALWAYS=1 INTERVAL=30 keeps it running)
+#   make now        one worker check straight away (make now SEARCH=1 runs the search too)
+#   make deploy     pick where the worker runs: laptop, GitHub Actions, a VPS or a Claude cloud environment
 #
 # Nothing here signs in for you, sends an email or applies anywhere. It says what's
 # missing, with the line that installs it, instead of failing quietly.
@@ -15,10 +18,10 @@ PYTHON ?= python3
 UV ?= uv
 
 .DEFAULT_GOAL := help
-.PHONY: help tools setup check test-mac dashboard dry-run run sync
+.PHONY: help tools setup check test-mac dashboard dry-run run sync up down now instant status deploy
 
 help:
-	@sed -n '3,9p' Makefile | sed 's/^# \{0,1\}//'
+	@sed -n '3,12p' Makefile | sed 's/^# \{0,1\}//'
 
 # uv, Bun and Typst, with Homebrew, only when one is missing. Claude Code is yours to install
 # and sign in to (npm install -g @anthropic-ai/claude-code, then run claude once).
@@ -63,3 +66,18 @@ run:
 
 sync:
 	$(PYTHON) tools/notion_store.py sync
+
+up:
+	$(PYTHON) tools/worker.py up $(if $(INTERVAL),--interval $(INTERVAL),) $(if $(ALWAYS),--always,)
+
+down:
+	$(PYTHON) tools/worker.py down
+
+now instant:
+	$(PYTHON) tools/worker.py once $(if $(SEARCH),--search,)
+
+status:
+	$(PYTHON) tools/worker.py status
+
+deploy:
+	$(PYTHON) tools/deploy.py $(MODE) $(if $(INTERVAL),--interval $(INTERVAL),) $(if $(ALWAYS),--always,)

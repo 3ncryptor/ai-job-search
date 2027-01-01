@@ -1,0 +1,70 @@
+# The job search worker on GitHub Actions: runs the search once a day and answers the jobs the
+# dashboard queued in Notion, then the runner is thrown away. make deploy explains the setup.
+#
+# It refuses to run in a public repository: anyone can read a public repository's run logs and
+# download its artifacts, and this run handles your persona and CVs. Run it from a private copy.
+#
+# Secrets (Settings > Secrets and variables > Actions), set by you:
+#   CLAUDE_CODE_OAUTH_TOKEN  from `claude setup-token` on your laptop (uses your Claude plan)
+#   NOTION_TOKEN, NOTION_DATABASE_ID   the same token and database as your laptop
+#   PERSONA_JSON             the whole of your persona.json
+#   optional: PIPELINE_SETTINGS_JSON, JOB_FILTERS_JSON, FIT_PROFILE_JSON, JOB_WATCHLIST_JSON, PROJECT_MEMORY_JSON
+name: Worker
+
+on:
+  schedule:
+    - cron: "30 3 * * *"   # 09:00 in India; GitHub can start a scheduled run late
+  workflow_dispatch:
+    inputs:
+      search:
+        description: "Run the search too, even if it isn't due"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: worker
+  cancel-in-progress: false
+
+jobs:
+  worker:
+    name: Search and queued jobs
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Refuse a public repository
+        if: ${{ !github.event.repository.private }}
+        run: |
+          echo "::error::This repository is public, so its run logs and files are too. Run the worker from a private copy (make deploy explains)."
+          exit 1
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.13"
+      - uses: oven-sh/setup-bun@v2.2.0
+      - name: Install Claude Code, Typst and the portal tools
+        run: |
+          npm install -g @anthropic-ai/claude-code
+          python -m pip install --quiet typst
+          python tools/install_portal_clis.py
+      - name: Your settings, from secrets
+        env:
+          PERSONA_JSON: ${{ secrets.PERSONA_JSON }}
+          PIPELINE_SETTINGS_JSON: ${{ secrets.PIPELINE_SETTINGS_JSON }}
+          JOB_FILTERS_JSON: ${{ secrets.JOB_FILTERS_JSON }}
+          FIT_PROFILE_JSON: ${{ secrets.FIT_PROFILE_JSON }}
+          JOB_WATCHLIST_JSON: ${{ secrets.JOB_WATCHLIST_JSON }}
+          PROJECT_MEMORY_JSON: ${{ secrets.PROJECT_MEMORY_JSON }}
+        run: |
+          python tools/worker.py files-from-env
+          test -f pipeline_settings.json || python tools/pipeline.py init
+      - name: One check (the runner stops afterwards)
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
+          NOTION_DATABASE_ID: ${{ secrets.NOTION_DATABASE_ID }}
+        run: python tools/worker.py once ${{ inputs.search && '--search' || '' }}
