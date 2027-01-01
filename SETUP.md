@@ -157,6 +157,17 @@ Copy-Item cover_letters\cover.cls, cover_letters\OpenFonts -Destination $SmokeDi
 Push-Location $SmokeDir; xelatex -interaction=nonstopmode -halt-on-error cover_smoke.tex; Pop-Location
 ```
 
+### Typst (for the one-page CVs the dashboard builds)
+
+The dashboard's **Build CV** (`tools/persona_cv.py`) compiles a one-page PDF with [Typst](https://typst.app) and measures it: the page count, and how much of its line each bullet fills. Without Typst you still get `cv.html`, but no PDF, and the layout checks are skipped. Either install works:
+
+```bash
+pip install typst            # the Python module, or
+brew install typst           # the typst command (macOS; see typst.app for others)
+```
+
+Check it with `python3 -c "import typst"` or `typst --version`.
+
 ### Optional: ATS text extraction (pypdf, then pdftotext)
 
 `/apply` runs an ATS parseability check on the compiled CV: it extracts the PDF's text layer and verifies contact details, reading order, and keyword coverage the way an applicant-tracking system sees them.
