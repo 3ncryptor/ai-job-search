@@ -625,7 +625,11 @@ def ask_claude(prompt: str, settings: dict, step: str = "reading") -> str:
         except OSError as exc:
             raise RuntimeError(f"could not start {cfg['command'][0]}: {exc}") from None
     if done.returncode != 0:
-        raise RuntimeError((done.stderr or done.stdout or f"exit {done.returncode}").strip()[:300])
+        # Newer Claude Code warns about a denied tool it no longer has (MultiEdit); that line is
+        # kept in the list for older versions, and is never the reason a call failed.
+        text = "\n".join(part for part in (done.stderr or done.stdout or "").splitlines()
+                         if "matches no known tool" not in part).strip()
+        raise RuntimeError((text or f"exit {done.returncode}")[:300])
     return done.stdout
 
 
