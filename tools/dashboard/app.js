@@ -12,12 +12,12 @@ const toastEl = document.getElementById("toast");
 // Below this width a list and its details take turns on screen (app.css has the same width).
 const narrow = window.matchMedia("(max-width: 1180px)");
 const MOD = /Mac|iPhone|iPad/.test(navigator.platform || "") ? "⌘" : "Ctrl";
-const VIEWS = ["leads", "applications", "drafts", "outreach", "filters", "search", "skills", "companies"];
+const VIEWS = ["leads", "applications", "drafts", "outreach", "projects", "filters", "search", "skills", "companies"];
 const SETTINGS_VIEWS = new Set(["filters", "search", "skills", "companies"]);
 
 const ui = {
   view: "leads", sub: "active", query: "",
-  lead: null, app: null, draft: null, msg: null, last: null, fit: "any", sort: "match", dirty: false, busy: false,
+  lead: null, app: null, draft: null, msg: null, project: null, last: null, fit: "any", sort: "match", dirty: false, busy: false,
   detail: false, reveal: false,
   overlay: null, pq: "", pi: 0,
 };
@@ -754,6 +754,86 @@ function renderOutreach() {
   ];
 }
 
+// ---------- projects ----------
+// Your project memory (tools/project_memory.py): each repository's tier and review, and your call on it.
+const PROJECT_GROUPS = [
+  ["P0", "P0: leads a CV", "good"], ["P1", "P1: solid", "pass"], ["P2", "P2: filler", "review"],
+  ["P3", "P3: left off", "skip"], ["skip", "Never shown", "skip"], ["none", "Not scanned yet", "all"],
+];
+const TIER_BY = { you: "your call", claude: "Claude's review", facts: "git facts only" };
+
+function projectItems() {
+  const q = ui.query.toLowerCase();
+  return ((data.projects || {}).items || []).filter((p) => !q || [p.name, p.summary].join(" ").toLowerCase().includes(q));
+}
+
+function projectRow(p) {
+  return row(ui.project === p.name, () => { ui.project = p.name; if (narrow.matches) ui.detail = true; render(); },
+    el("span", { class: "pill", text: p.tier ? (p.tier === "skip" ? "Skip" : p.tier) : "-" }),
+    el("span", { class: "r-title", text: p.name }),
+    el("span", { class: "r-sub", text: p.summary || "" }),
+    el("span", { class: "r-fill" }),
+    el("span", { class: "r-date", text: p.last_commit ? shortDate(p.last_commit) : "" }));
+}
+
+async function setTier(p, tier) {
+  return guarded("Saving…", async () => {
+    const r = await api("/api/projects/tier", { name: p.name, tier });
+    await load();
+    toast(tier === "auto" ? `${p.name} is back to ${r.tier || "its review"}.` : `${p.name} is ${tier === "skip" ? "off every CV" : tier} now.`);
+  });
+}
+
+function projectDetail(p) {
+  if (!p) return el("aside", { class: "detail blank" }, "Select a project to see its review.");
+  const link = safeUrl(p.url);
+  return el("aside", { class: "detail", "aria-label": "Project" },
+    el("div", { class: "d-top" }, backButton("Projects"), avatar(p.name), el("span", { text: p.name })),
+    el("h2", { class: "d-title", text: p.summary || p.name }),
+    el("div", { class: "d-actions" },
+      ["P0", "P1", "P2", "P3"].map((t) => btn(t, null, () => setTier(p, t), p.tier === t ? "primary" : null)),
+      btn("Never show", null, () => setTier(p, "skip"), p.tier === "skip" ? "primary" : null),
+      p.by === "you" ? btn("Back to the review", null, () => setTier(p, "auto")) : null),
+    props([
+      ["Tier", p.tier ? `${p.tier === "skip" ? "Never shown" : p.tier}, from ${TIER_BY[p.by] || "nothing yet"}` : null],
+      ["Why", p.why],
+      ["Complexity", p.complexity ? `${p.complexity} of 5` : null],
+      ["Quality", p.quality ? `${p.quality} of 5` : null],
+      ["Ownership", p.ownership ? cap(p.ownership) : null],
+      ["Fits", (p.roles || []).join(", ")],
+      ["Commits", p.commits ? `${p.commits}${p.mine != null ? `, ${p.mine}% yours` : ""}` : null],
+      ["Active", p.first_commit ? `${longDate(p.first_commit)} to ${longDate(p.last_commit)}` : null],
+      ["Tests", p.tests ? `${p.tests} test files` : p.tests === 0 ? "None" : null],
+      ["CI", p.ci == null ? null : p.ci ? "Yes" : "No"],
+      ["Releases", p.tags ? `${p.tags} tags` : null],
+      ["Languages", (p.languages || []).join(", ")],
+      ["Repository", link ? el("a", { href: link, target: "_blank", rel: "noopener noreferrer", text: link }) : null],
+    ]),
+    bullets("Strengths", p.strengths),
+    bullets("Weaknesses", p.weaknesses),
+    bullets("Bullets a CV may use", p.bullets),
+    el("p", { class: "faint", text: "CVs look for projects that fit a job in P0 first, then P1 and so on. Your tier beats the review's until you go back to it." }));
+}
+
+function renderProjects() {
+  const info = data.projects || {};
+  if (!(info.items || []).length) {
+    return [topbar(["Projects"]), el("div", { class: "body" }, empty("pass", "No project memory yet",
+      info.error || "Run python3 tools/project_memory.py scan, then review, to rate your public repositories once."))];
+  }
+  const list = projectItems();
+  if (!list.some((p) => p.name === ui.project)) ui.project = list.length ? list[0].name : null;
+  const current = list.find((p) => p.name === ui.project) || null;
+  return [
+    topbar(["Projects"], searchBox("Search projects")),
+    el("div", { class: `body split${ui.detail && current ? " show-detail" : ""}` },
+      el("div", { class: "pane", id: "pane" }, list.length
+        ? groupedList("Projects", list, (p) => p.tier || "none", PROJECT_GROUPS, projectRow)
+        : empty("all", "No matches", "Try another word, or clear the search.")),
+      projectDetail(current)),
+  ];
+}
+
 // ---------- applications ----------
 const APP_GROUPS = [
   ["offer", "Offer", "good"],
@@ -1287,6 +1367,7 @@ const NAV = [
   ["applications", "Applications", "apps", "2"],
   ["drafts", "Drafts", "drafts", "3"],
   ["outreach", "Outreach", "apps", "8"],
+  ["projects", "Projects", "drafts", "9"],
 ];
 const SETTINGS_NAV = [
   ["filters", "Filters", "filters", "4"],
@@ -1297,7 +1378,8 @@ const SETTINGS_NAV = [
 
 function renderSide() {
   const counts = data ? { leads: data.leads.length, applications: data.applications.length, drafts: data.drafts.length,
-    outreach: (data.outreach && data.outreach.items || []).length } : {};
+    outreach: (data.outreach && data.outreach.items || []).length,
+    projects: (data.projects && data.projects.items || []).length } : {};
   const leadCount = (buckets) => (data ? data.leads.filter((l) => buckets.includes(leadBucket(l))).length : "");
   side.replaceChildren(
     el("div", { class: "ws" }, el("span", { class: "ws-mark", "aria-hidden": "true", text: "J" }), el("span", { text: "Job search" })),
@@ -1497,6 +1579,7 @@ function openHelp() {
   const keys = [
     ["Open the command menu", [MOD, "K"]],
     ["Go to Leads, Applications, Drafts", ["1", "2", "3"]],
+    ["Go to Outreach, Projects", ["8", "9"]],
     ["Go to Filters, Search, Skills, Companies", ["4", "5", "6", "7"]],
     ["Move through the list", ["J", "K"]],
     ["Open details", ["↵"]],
@@ -1527,6 +1610,7 @@ function move(delta) {
   else if (ui.view === "applications") step(visibleApps(), "app", appKey, delta);
   else if (ui.view === "drafts") step(orderedDrafts(), "draft", (d) => d.path, delta);
   else if (ui.view === "outreach") step(outreachItems(), "msg", (m) => m.id, delta);
+  else if (ui.view === "projects") step(projectItems(), "project", (p) => p.name, delta);
 }
 
 document.addEventListener("keydown", (e) => {
@@ -1544,7 +1628,7 @@ document.addEventListener("keydown", (e) => {
   if (t && t.closest && t.closest("input, textarea, select, [contenteditable]")) return;
   const onPage = t === document.body || t === document.documentElement || (t.classList && t.classList.contains("row"));
   const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
-  const go = { 1: "leads", 2: "applications", 3: "drafts", 4: "filters", 5: "search", 6: "skills", 7: "companies", 8: "outreach" }[key];
+  const go = { 1: "leads", 2: "applications", 3: "drafts", 4: "filters", 5: "search", 6: "skills", 7: "companies", 8: "outreach", 9: "projects" }[key];
   if (go) { location.hash = go; return; }
   if (key === "?") { e.preventDefault(); openHelp(); return; }
   if (key === "/") {
@@ -1590,7 +1674,8 @@ function render() {
   const here = `${ui.view}/${ui.sub}`;
   const sameView = main.dataset.view === here;
 
-  const views = { leads: renderLeads, applications: renderApplications, drafts: renderDrafts, outreach: renderOutreach };
+  const views = { leads: renderLeads, applications: renderApplications, drafts: renderDrafts, outreach: renderOutreach,
+    projects: renderProjects };
   // A view leaves out a part it has nothing for (no alerts, say) as null.
   main.replaceChildren(...(SETTINGS_VIEWS.has(ui.view) ? renderSettings(ui.view) : views[ui.view]()).filter(Boolean));
   main.dataset.view = here;

@@ -73,6 +73,7 @@ import notion_store  # noqa: E402
 import outreach  # noqa: E402
 import persona as persona_mod  # noqa: E402
 import persona_cv  # noqa: E402
+import project_memory  # noqa: E402
 import pipeline  # noqa: E402
 import reply_odds  # noqa: E402
 from rank_state import norm, save_state  # noqa: E402
@@ -133,6 +134,10 @@ class Busy(Exception):
     """A pipeline run or a Notion sync is changing seen_jobs.json right now."""
 
 
+def project_memory_summary(project: dict) -> str:
+    return persona_cv.project_description(project)
+
+
 class Workspace:
     """The files the dashboard reads and writes, rooted at one repo checkout."""
 
@@ -149,6 +154,7 @@ class Workspace:
         self.watchlist = self.root / "job_watchlist.json"
         self.run_lock = self.root / "job_scraper" / "pipeline.lock"
         self.persona = self.root / "persona.json"
+        self.memory = self.root / project_memory.STORE.name
         self.cv_base = self.root / "cv" / "persona"
         self.outreach = self.root / "job_scraper" / "outreach.json"
         self.alerts = self.root / "job_scraper" / "alerts.json"
@@ -447,6 +453,49 @@ class Workspace:
                 "projects": len(shown), "with_highlights": sum(1 for p in shown if p["highlights"]),
                 "hidden": len(persona["projects"]) - len(shown)}
 
+    def projects_view(self) -> dict:
+        """Your shown projects with their tier and review from the project memory, best tier first."""
+        try:
+            persona = persona_mod.load(self.persona) if self.persona.is_file() else None
+            doc = project_memory.load(self.memory)
+        except ValueError as exc:
+            return {"items": [], "error": str(exc)[:300]}
+        if persona is None:
+            return {"items": []}
+        items = []
+        for project in persona["projects"]:
+            if project["hide"] and not (doc["projects"].get(project["url"].lower().rstrip("/")) or {}).get("override"):
+                continue
+            entry = doc["projects"].get(project["url"].lower().rstrip("/")) or {}
+            facts, review, first = entry.get("facts") or {}, entry.get("review") or {}, entry.get("first") or {}
+            commits = facts.get("commits") or 0
+            items.append({
+                "name": project["name"], "url": project["url"], "tier": project_memory.tier_of(entry),
+                "by": "you" if (entry.get("override") or {}).get("tier") else "claude" if review else
+                      "facts" if first else None,
+                "summary": review.get("summary") or project_memory_summary(project),
+                "why": review.get("why") or "; ".join(first.get("why") or []),
+                "complexity": review.get("complexity"), "quality": review.get("quality"),
+                "ownership": review.get("ownership"), "roles": review.get("roles") or [],
+                "strengths": review.get("strengths") or [], "weaknesses": review.get("weaknesses") or [],
+                "bullets": review.get("bullets") or [], "reviewed": review.get("on"),
+                "last_commit": facts.get("last_commit"), "first_commit": facts.get("first_commit"),
+                "commits": commits, "mine": round(100 * (facts.get("my_commits") or 0) / commits) if commits else None,
+                "tests": facts.get("tests"), "ci": facts.get("ci"), "tags": facts.get("tags"),
+                "languages": facts.get("languages") or [], "highlights": len(project["highlights"])})
+        rank = {t: i for i, t in enumerate(project_memory.PINS)}
+        items.sort(key=lambda x: (rank.get(x["tier"], len(rank)), x["name"].lower()))
+        return {"items": items}
+
+    def set_project_tier(self, name, tier) -> dict:
+        if not isinstance(name, str) or not isinstance(tier, str):
+            raise ValueError("name and tier are required")
+        with self.lock:
+            doc = project_memory.load(self.memory)
+            entry = project_memory.set_tier(doc, name, tier)
+            project_memory.save(self.memory, doc)
+        return {"name": entry["name"], "tier": project_memory.tier_of(entry)}
+
     def outreach_view(self, settings: dict, leads: list) -> dict:
         try:
             view = outreach.view(self.outreach, settings.get("outreach"))
@@ -501,6 +550,7 @@ class Workspace:
                 "filters": self.filters_view(), "pipeline": self.pipeline_view(),
                 "fit_profile": self.fit_profile_view(), "watchlist": self.watchlist_view(),
                 "outreach": out, "alerts": self.alerts_view(), "persona": self.persona_view(),
+                "projects": self.projects_view(),
                 "reply_odds": odds, "kpis": self.kpis(leads, apps, out, odds, today),
                 "source": source, "today": today.isoformat()}
 
@@ -901,6 +951,8 @@ def make_handler(ws: Workspace, token: str, port_ref: dict, allowed_hosts: tuple
                     result = ws.mark_outreach(data.get("id"), data.get("status"), data.get("follow_up"))
                 elif path == "/api/outreach/follow-ups":
                     result = ws.draft_follow_ups()
+                elif path == "/api/projects/tier":
+                    result = ws.set_project_tier(data.get("name"), data.get("tier"))
                 else:
                     return self._error(HTTPStatus.NOT_FOUND, "not found")
             except LookupError as exc:

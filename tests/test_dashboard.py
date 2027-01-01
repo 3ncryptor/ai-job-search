@@ -629,6 +629,20 @@ class PhaseTwoTest(Fixture):
         self.assertEqual(state["kpis"]["applied"], 1)
         self.assertEqual(state["outreach"]["items"], [])
         self.assertIsNone(next(row for row in state["leads"] if row["key"] == "a")["cv"])
+        self.assertEqual([(p["name"], p["tier"]) for p in state["projects"]["items"]], [("ragkit", None)])
+
+    def test_a_project_tier_you_set_is_kept_in_the_memory(self):
+        memory = {"version": 1, "projects": {"https://github.com/asha/ragkit": {
+            "name": "ragkit", "url": "https://github.com/asha/ragkit", "review": {"tier": "P2", "why": "Small."},
+            "facts": {"commits": 10, "my_commits": 9, "last_commit": "2026-12-01"}}}}
+        (self.root / "project_memory.json").write_text(json.dumps(memory), encoding="utf-8")
+        item = self.get_json("/api/state")["projects"]["items"][0]
+        self.assertEqual((item["tier"], item["by"], item["mine"], item["why"]), ("P2", "claude", 90, "Small."))
+        status, result = self.post("/api/projects/tier", {"name": "ragkit", "tier": "P0"})
+        self.assertEqual((status, result["tier"]), (200, "P0"))
+        self.assertEqual(self.get_json("/api/state")["projects"]["items"][0]["by"], "you")
+        self.assertEqual(self.post("/api/projects/tier", {"name": "ragkit", "tier": "best"})[0], 400)
+        self.assertEqual(self.post("/api/projects/tier", {"name": "nope", "tier": "P1"})[0], 400)
 
     def test_build_cv_writes_the_files_and_the_lead_shows_them(self):
         status, result = self.post("/api/cv/build", {"key": "a"})
