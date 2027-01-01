@@ -82,6 +82,7 @@ Only these things, all files in this folder:
 - **Build CV** writes `cv/persona/<company>_<role>/` (`cv.json`, `cv.html`, and `cv.pdf` with Typst). **Build with Claude** first rewords it with Claude Code, with no tools, when `tailoring.enabled` is on.
 - **Apply** and **I've submitted it** write the lead's row in `job_search_tracker.csv`, as `drafted` and then `applied`.
 - **Mark sent**, **They replied**, **Close** and **Draft due follow-ups** write `job_scraper/outreach.json`.
+- **Draft cold email** and **Ask for a referral** on a lead ask Claude Code for a draft, check it (see [OUTREACH.md](OUTREACH.md)) and add it to `job_scraper/outreach.json` as a draft. Nothing is sent.
 
 `seen_jobs.json`, `review_marks.json`, `outreach.json`, `alerts.json`, `persona.json`, `cv/persona/`, `job_filters.json`, `pipeline_settings.json`, `fit_profile.json`, `job_watchlist.json` and `drafts/` are all gitignored, so none of your data lands in a public fork.
 

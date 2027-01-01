@@ -18,6 +18,37 @@ in your voice that names only your own public projects (`persona.json`), and
 stores it in `job_scraper/outreach.json` (gitignored) through
 `tools/outreach.py`. A lead your filters failed is not emailed.
 
+### From the dashboard
+
+Open a lead and use **Reach out**:
+
+- **Draft cold email** runs Claude Code with web search and fetch only (the
+  `web_search` step in `pipeline_settings.json`, so it shows only when Claude
+  web search is on). It looks for a founder, CTO or hiring contact on the
+  company's own site, its GitHub or the posting, and drafts a short email that
+  names the projects the lead's CV shows.
+- **Ask for a referral** asks for the name of the person you know there, how you
+  know them and, if you have it, their address, then runs Claude Code with no
+  tools (the `tailoring` step) to draft the ask.
+
+`tools/outreach_draft.py` checks each draft before it's kept, and refuses one
+that breaks a rule, saying which:
+
+| Check | Why |
+|---|---|
+| The address is on the `https://` page given as its source, fetched again here | An address Claude made up, or read off a search snippet, never reaches your draft |
+| That page is on the company's site, the posting's site or GitHub, and isn't a private or numeric address | No email-finder sites, no requests to your own network |
+| It names at least one of your projects, and every number and link in it is yours or the posting's | Nothing is claimed about you that you didn't write |
+| No em dashes, a subject of at most 8 words, 100 to 200 words (50 to 160 for a referral ask) | Short, in your voice |
+
+A lead your filters failed gets no draft, and a lead with an open cold email
+(or an open ask to the same person) gets no second one. From a terminal:
+
+```bash
+python3 tools/outreach_draft.py cold --job KEY
+python3 tools/outreach_draft.py referral --job KEY --name "Ravi" --how "college senior" [--email ADDR]
+```
+
 A cold email needs the address and the `https://` page it was found on, so it
 can be checked again. A referral ask needs neither: it is for someone you
 already know, about one job.
