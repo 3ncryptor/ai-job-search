@@ -5,25 +5,25 @@
 <h1 align="center">AI Job Search</h1>
 
 <p align="center">
-  <b>Find well-paid internships from many sources, screen them by your own rules, and review them from your phone.</b><br>
+  <b>Find well-paid internships from many sources, screen them by your own rules, and review them from your phone, with a light worker doing the rest in the background.</b><br>
   An extended fork of <a href="https://github.com/ai-job-search-dev/ai-job-search">ai-job-search</a>, the Claude Code job application framework.
 </p>
 
 <p align="center">
   <a href="https://github.com/3ncryptor/ai-job-search/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/3ncryptor/ai-job-search/ci.yml?branch=master&style=for-the-badge&label=CI" alt="CI"></a>
   <img src="https://img.shields.io/badge/Python-3.10_to_3.14-2f6f73?style=for-the-badge" alt="Python 3.10 to 3.14">
-  <img src="https://img.shields.io/badge/Tests-1%2C542-3f8f5f?style=for-the-badge" alt="1,542 tests">
+  <img src="https://img.shields.io/badge/Tests-1%2C813-3f8f5f?style=for-the-badge" alt="1,813 tests">
   <a href="https://claude.com/claude-code"><img src="https://img.shields.io/badge/Built_on-Claude_Code-f4b52e?style=for-the-badge" alt="Built on Claude Code"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-5e6ad2?style=for-the-badge" alt="MIT license"></a>
 </p>
 
 <p align="center">
-  <a href="#how-it-works">How it works</a> · <a href="#the-problem">The problem</a> · <a href="#the-product">The product</a> · <a href="#requirements">Requirements</a> · <a href="#how-its-built">How it's built</a> · <a href="#setup">Setup</a> · <a href="#credits">Credits</a>
+  <a href="#how-it-works">How it works</a> · <a href="#the-problem">The problem</a> · <a href="#the-product">The product</a> · <a href="#requirements">Requirements</a> · <a href="#how-its-built">How it's built</a> · <a href="#setup">Setup</a> · <a href="#running-it-in-the-background">Background and cloud</a> · <a href="#credits">Credits</a>
 </p>
 
 ---
 
-The original framework is very good at the second half of a job search: Claude reads a posting, judges the fit and drafts a tailored CV and cover letter. This fork builds the first half. It finds postings on company job boards, Himalayas and LinkedIn, screens each one against rules you set, scores it against your skills, and puts the result in a dashboard you can install on your phone. Every original command still works, and nothing is ever sent or applied for without you.
+The original framework is very good at the second half of a job search: Claude reads a posting, judges the fit and drafts a tailored CV and cover letter. This fork builds the first half. It finds postings on company job boards, Himalayas and LinkedIn, screens each one against rules you set, scores it against your skills, and puts the result in a dashboard you can install on your phone. A small worker keeps it running in the background, on your laptop, a VPS, GitHub Actions or a Claude cloud environment, and the same dashboard can be hosted on Vercel behind a password. Every original command still works, and nothing is ever sent or applied for without you.
 
 ## How it works
 
@@ -52,7 +52,9 @@ flowchart TB
     NO[("Notion database")]
     DB["5 · Dashboard<br/>dashboard.py on 127.0.0.1"]
     YOU["Laptop browser, or the<br/>app on your phone"]
-    UP["6 · One-page CV · Apply · /coldmail<br/>and the original /rank · /apply · /outcome"]
+    UP["6 · One-page CV · Apply · Reach out<br/>and the original /rank · /apply · /outcome"]
+    WK["7 · Worker · make up<br/>laptop · VPS · Actions · Claude cloud"]
+    VC["Hosted dashboard<br/>Vercel, behind a password"]
 
     CF & PT & WS --> DT
     FS --> ST
@@ -62,6 +64,8 @@ flowchart TB
     ST --> DB
     DB <--> YOU
     ST --> UP
+    NO <-->|queued CVs and drafts| WK
+    VC <-->|decisions and requests| NO
 ```
 
 One run, step by step:
@@ -71,9 +75,9 @@ One run, step by step:
 3. **Claude steps, if you want them.** Claude Code runs headless (`claude -p`) on your own plan, with no API key. It can read each new posting for its required skills and rank it with the same rubric as `/rank`. Each step is off until you switch it on, and each has a cap per run.
 4. **Storage.** Every lead lands in `job_scraper/seen_jobs.json` with its filter verdict, notes and scores. With a Notion token set, `notion_store.py` syncs the same rows to a Notion database, and a Shortlist or Skip you set in Notion comes back.
 5. **Review.** `dashboard.py` serves the dashboard on your own machine. You shortlist, skip, undo, add a lead you found yourself and change every setting there. It installs as an app on your phone over your own Tailscale network.
-6. **Apply.** On a lead, `persona_cv.py` builds a one-page CV from your persona (your facts and public GitHub projects), with any Claude rewording checked line by line against them. **Apply** records the lead in your tracker and opens the posting for you to submit; `/coldmail` drafts an email to a founder, with one follow-up a week later, for you to send. A shortlisted lead also goes first when you run the original `/rank`, and `/apply` still drafts a full CV and cover letter. Nothing ever applies, emails or submits for you.
+6. **Apply.** On a lead, `persona_cv.py` builds a one-page CV from your persona (your facts and public GitHub projects), with any Claude rewording checked line by line against them. **Apply** records the lead in your tracker and opens the posting for you to submit. **Reach out** drafts a cold email, or a referral ask to someone you name or someone Claude finds on the company's own pages or GitHub, with one follow-up a week later, for you to send yourself. Projects are picked per role from a memory that ranks them P0 to P3. A shortlisted lead also goes first when you run the original `/rank`, and `/apply` still drafts a full CV and cover letter. Nothing ever applies, emails or submits for you.
 
-`pipeline.py schedule` prints a cron line or a macOS launchd file, so steps 1 to 4 run every few hours while your laptop is on.
+7. **Background.** `worker.py` checks your Notion database every 15 minutes (you can change it) for rows where you pressed Build CV or Reach out, does the work, writes the result back to the row, and runs steps 1 to 4 once a day. It idles at about 28 MB. Because Notion is the queue, the dashboard can live on Vercel while the worker runs anywhere.
 
 ## The problem
 
@@ -107,15 +111,16 @@ These are the requirements I set for the fork before writing it, and how each on
 | 3 | Remote roles worldwide, but on-site and hybrid only where I can go | Three region modes, plus workplace rules by city and country |
 | 4 | Never show me a role that pays below my floor | A minimum per country, with pay converted to one currency a month. A posting that lists no pay is kept, unless you choose to hold or drop it |
 | 5 | A clear fit signal on every lead | A 0 to 100 skills match with your levels and aliases, plus an optional rank from Claude |
-| 6 | Search in the background, with no chat | `pipeline.py run` on cron or launchd |
-| 7 | Use it from my phone | An installable web app with its own phone layout, served privately over Tailscale |
+| 6 | Search in the background, with no chat | A worker started with `make up`, or on a VPS, GitHub Actions or a Claude cloud environment; `pipeline.py run` on cron still works |
+| 7 | Use it from my phone | An installable web app with its own phone layout, served privately over Tailscale or hosted on Vercel behind a password |
 | 8 | Notion as the store | Two-way sync with a Notion database |
 | 9 | Nothing sent, posted or applied for without me | No step in a run sends anything, and the dashboard only marks leads |
 | 10 | No API key, only a Claude Pro plan | Claude steps run through `claude -p` with your own sign-in |
 | 11 | Every original command keeps working | The fork only adds. Every upstream command and its tests are kept |
-| 12 | Code a maintainer would merge | Standard-library Python, the upstream security guards, and tests on every Python from 3.10 to 3.14 |
-
-Planned next: a one-page CV built from the projects that match each role, one-tap apply that records each application, and a single follow-up email for each cold email, sent only when you tap.
+| 12 | Code a maintainer would merge | Standard-library Python, the upstream security guards, and tests on every Python from 3.10 to 3.14 and on Windows |
+| 13 | A one-page CV per role, from my public projects only | `persona_cv.py` picks the 3 best projects per role, checks every line against your facts and measures the page |
+| 14 | A background worker that doesn't eat up my machine | About 28 MB idle, a memory cap where the platform allows one, checks every 15 or 30 minutes, and `make now` to run one at once |
+| 15 | One command to set up, test and deploy | `make setup`, `make test-mac` and `make deploy` |
 
 ## How it's built
 
@@ -127,6 +132,10 @@ Planned next: a one-page CV built from the projects that match each role, one-ta
 | Claude steps | Claude Code headless (`claude -p`) | `tools/web_search.py`, `tools/auto_rank.py` |
 | Dashboard server | Python `http.server` | `tools/dashboard.py` |
 | Dashboard app | Plain JavaScript and CSS with no framework, a service worker and a web manifest | `tools/dashboard/` |
+| CVs and outreach | Python, Typst for the one-page layout, Claude Code for the wording | `tools/persona_cv.py`, `tools/project_memory.py`, `tools/outreach_draft.py` |
+| Background worker | Python, with a launchd agent or systemd unit | `tools/worker.py`, `.github/workflows/worker.yml`, `deploy/` |
+| Hosted dashboard | Vercel's Python runtime, a password and a signed cookie, Notion only | `tools/hosted.py`, `tools/vercel_build.py`, `vercel/` |
+| Setup and deploy | A Makefile over small Python scripts | `Makefile`, `tools/doctor.py`, `tools/deploy.py` |
 | Tests and CI | `unittest`, `bun test`, GitHub Actions | `tests/`, `.github/workflows/ci.yml` |
 
 Design decisions worth knowing:
@@ -136,7 +145,7 @@ Design decisions worth knowing:
 - **Safe by default.** The dashboard listens on 127.0.0.1 and checks each request's Host and Origin. Every write needs a token made fresh each time it starts. Pages run under a strict Content Security Policy, and every value from a posting is set as text, never as HTML. The service worker caches only the app shell, never job data.
 - **Polite to job sites.** Board reads check `robots.txt` first and follow redirects only to the same host. LinkedIn ships switched off, because its terms forbid automated access.
 - **A store you can rebuild.** Each posting has a stable key, so a repeat run updates a lead instead of adding it twice. Saving new filters or skills re-checks every stored lead without deleting any.
-- **Tested.** 297 new tests, for 1,542 in all, run on Python 3.10 to 3.14, plus Bun tests and type checks for each portal.
+- **Tested.** 568 new tests, for 1,813 in all, run on Python 3.10 to 3.14, plus Bun tests and type checks for each portal.
 
 <details>
 <summary><b>More screenshots</b></summary>
@@ -172,7 +181,7 @@ cd ai-job-search
 > [!IMPORTANT]
 > **A fork of a public repository is always public**, and `/setup` writes your personal data (name, contact details, employment history, salary expectations) into tracked files. To run your own search, start from a private copy instead, as [SETUP.md section 8](SETUP.md#8-pulling-upstream-updates-into-your-fork) shows.
 
-On a Mac, two commands do steps 2 and 3 and check the rest:
+On a Mac, two commands do steps 2 and 3 and check the rest, so you can skip to step 4:
 
 ```bash
 make setup      # installs uv, Bun and Typst with Homebrew if missing, the portal tools, and your settings files
@@ -180,8 +189,6 @@ make test-mac   # the checks only your machine can do: job sources, Claude, Noti
 ```
 
 `make` alone lists the other commands (`make dashboard`, `make dry-run`, `make run`, `make sync`, `make check`).
-
-To keep it running in the background (`make up`, a VPS, GitHub Actions or a Claude cloud environment) or to host the dashboard on Vercel, run `make deploy`; [CLOUD.md](CLOUD.md) explains each.
 
 ### 2. Install the portal tools
 
@@ -228,7 +235,7 @@ The new leads show up in the dashboard when you reload it.
 python3 tools/pipeline.py schedule --every-hours 6
 ```
 
-This prints a cron line and a macOS launchd file, and installs nothing. Add the one for your system.
+This prints a cron line and a macOS launchd file, and installs nothing. Add the one for your system. The worker in the next section does the same and also answers the dashboard's Build CV and Reach out buttons, so most people want that instead.
 
 <details>
 <summary><b>Optional: your phone, the Claude steps, Notion and the CV side</b></summary>
@@ -259,9 +266,34 @@ To check the code itself, run the test suite with `python3 -m unittest discover 
 
 </details>
 
+## Running it in the background
+
+The worker works like `docker compose up` and `down`:
+
+```bash
+make up                 # start the worker; it checks Notion every 15 minutes
+make up INTERVAL=30     # check every 30 minutes instead
+make up ALWAYS=1        # a LaunchAgent that starts again at login and after a crash
+make now                # one check straight away (make instant does the same; SEARCH=1 runs the search too)
+make status             # is it running, and when it last checked
+make down               # stop it
+```
+
+`make deploy` asks where the worker should run and prints the steps that are yours to take:
+
+| Mode | How it runs | Memory |
+| --- | --- | --- |
+| Laptop | `make up` as above | About 28 MB idle. macOS can't cap a LaunchAgent, so it restarts itself past 256 MB |
+| VPS | A systemd unit with `MemoryMax=256M` and half a CPU at most | About 28 MB idle, with a hard cap |
+| GitHub Actions | `.github/workflows/worker.yml`, once a day and when you start it. Needs a **private** copy and a `claude setup-token` token saved as a secret | A fresh runner for each run, gone after |
+| Claude cloud | A Claude Code cloud environment on a schedule, set up by `deploy/claude-cloud-setup.sh` | The session's own, gone after |
+
+`make deploy MODE=vercel` lists the steps for the hosted dashboard and `make vercel` deploys it. It asks for a password, keeps you signed in for 12 hours, and reads and writes only Notion: Shortlist and Skip set the row's decision, and Build CV and Reach out queue the work for your worker. The settings pages stay on your laptop. [CLOUD.md](CLOUD.md) has the details for every mode.
+
 ## Good to know
 
-- **It runs on your machine.** The scheduled run and the dashboard need your laptop on. Phone access goes through your own Tailscale network, never the public internet.
+- **It runs on your machine by default.** The worker and the local dashboard need your laptop on. Phone access goes through your own Tailscale network, unless you choose to host the dashboard on Vercel, where a password guards it.
+- **GitHub Actions needs a private copy.** Actions logs and files on a public repository are public, so the worker refuses to run there. A fork of a public repository is always public.
 - **The Claude steps use your plan's limits.** They are off until you switch them on, and each has a cap per run.
 - **LinkedIn is off by default.** Its terms forbid automated access, so keep it to low-volume personal use if you switch it on.
 - **Upstream updates still merge.** The original guide lives on as [FRAMEWORK.md](FRAMEWORK.md). When an upstream change touches this README, keep the fork's version.
@@ -274,6 +306,7 @@ To check the code itself, run the test suite with `python3 -m unittest discover 
 | [SETUP.md](SETUP.md) | Full setup, LaTeX, a private copy and pulling upstream updates |
 | [DASHBOARD.md](DASHBOARD.md) | The dashboard, keyboard shortcuts, installing it on a phone |
 | [PIPELINE.md](PIPELINE.md) | Scheduled runs and their settings |
+| [CLOUD.md](CLOUD.md) | The background worker, its four places to run and the hosted dashboard |
 | [FILTERS.md](FILTERS.md) | Every filter rule |
 | [FIT_SCORE.md](FIT_SCORE.md) | How the skills match is scored |
 | [COMPANY_FEEDS.md](COMPANY_FEEDS.md) | Reading company job boards |
