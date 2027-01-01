@@ -145,7 +145,7 @@ class PlanTests(unittest.TestCase):
             {"name": "c", "url": "https://github.com/asha/c", "description": "Docker.", "highlights": lines},
         ]
         data["rules"]["projects_per_cv"] = 2
-        job = {"title": "Intern", "jd_skills": {"required": ["Python"], "nice_to_have": ["React", "Docker"]}}
+        job = {"title": "Intern", "jd_skills": {"required": ["Python", "Docker"], "nice_to_have": ["React"]}}
         cv = pcv.plan(persona(data), job)
         # b would add nothing a hasn't shown; c adds Docker.
         self.assertEqual([x["name"] for x in cv["projects"]], ["a", "c"])

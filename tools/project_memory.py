@@ -94,7 +94,10 @@ def clone(url: str, into: Path) -> Path:
     into.mkdir(parents=True, exist_ok=True)
     if (target / ".git").is_dir():
         _git(target, "fetch", "--quiet", "--filter=blob:none", "origin")
-        _git(target, "reset", "--quiet", "--hard", "FETCH_HEAD")
+        try:
+            _git(target, "reset", "--quiet", "--hard", "FETCH_HEAD")
+        except RuntimeError:
+            raise ValueError("the repository is empty") from None
     else:
         done = subprocess.run(["git", "clone", "--quiet", "--filter=blob:none", "--no-recurse-submodules",
                                f"https://github.com/{match.group(1)}/{match.group(2)}.git", str(target)],

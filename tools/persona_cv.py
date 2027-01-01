@@ -225,7 +225,9 @@ def _score(project: dict, required: set, nice: set, kind: str, terms: set, cover
     matched = has & (required | nice)
     # A skill the CV already shows through another pick counts a quarter, so the picks spread out.
     points = sum((2 if s in required else 1) * (0.25 if s in covered else 1) for s in matched)
-    kind_words, kind_skills = ARCHETYPES.get(kind, (set(), set()))
+    kinds = kind if isinstance(kind, (set, frozenset, tuple, list)) else {kind}
+    kind_words = set().union(*(ARCHETYPES.get(k, (set(), set()))[0] for k in kinds)) if kinds else set()
+    kind_skills = set().union(*(ARCHETYPES.get(k, (set(), set()))[1] for k in kinds)) if kinds else set()
     points += 0.5 * len((has & kind_skills) - matched)
     # Words that name this kind of role ("agent", "llm" for an AI role; "api", "server" for backend).
     kind_hits = {w for w in kind_words if _has_phrase(lowered, w)}
@@ -241,7 +243,7 @@ def _score(project: dict, required: set, nice: set, kind: str, terms: set, cover
     if matched:
         why.append("shows " + ", ".join(sorted(matched)))
     if kind_hits:
-        why.append(f"{kind} work ({', '.join(sorted(kind_hits))})")
+        why.append(f"{'/'.join(sorted(kinds))} work ({', '.join(sorted(kind_hits))})")
     if shared:
         why.append(f"shares {len(shared)} of the posting's words")
     why += evidence
@@ -255,6 +257,9 @@ def pick_projects(persona: dict, skills: dict, kind: str, entry: dict | None = N
     rules = persona["rules"]
     required, nice = set(skills.get("required", [])), set(skills.get("nice_to_have", []))
     terms = job_terms(entry or {})
+    # Every kind of role the title names counts: "Full Stack AI Engineer" is fullstack and ai work.
+    title = " ".join(str((entry or {}).get("title") or "").lower().split())
+    kind = {kind} | {name for name, (words, _) in ARCHETYPES.items() if any(_has_phrase(title, w) for w in words)}
     limit = count or rules["projects_per_cv"]
     need = rules["min_bullets"]
     candidates = [(i, p) for i, p in enumerate(persona["projects"])
@@ -284,7 +289,8 @@ def pick_projects(persona: dict, skills: dict, kind: str, entry: dict | None = N
         group = list(group)
         while len(picked) < limit:
             # Only projects that fit the job count here; when none is left, look in the next tier.
-            fits = [c for c in group if _score(c[1], required, nice, kind, terms, covered)[4] >= GOOD_FIT]
+            # Whether a project fits doesn't depend on what the other picks show; only their order does.
+            fits = [c for c in group if _score(c[1], required, nice, kind, terms, set())[4] >= GOOD_FIT]
             if not fits:
                 break
             best = max(fits, key=rank_key)
